@@ -197,7 +197,10 @@ $$\mathcal{L}_{\text{total}} = \lambda_{\text{cls}} \mathcal{L}_{\text{BCE}}(Y_{
 * **Training Pipeline** (`scripts/train_bustnet.py`):
   * Optimizer: AdamW with OneCycleLR scheduler.
   * Mixed Precision: PyTorch Automatic Mixed Precision (AMP) with `torch.cuda.amp.GradScaler`.
-  * Verified weights: `backend/app/ml/weights/bustnet_real_4years.pt` (trained on 4 years of continuous ERA5/GFS data, 2019–2022).
+  * Weights & Splits:
+    * `bustnet_real_2019.pt`: Trained strictly on 2019 ERA5/GFS data (major cyclone year).
+    * `bustnet.pt`: Trained on the synoptic-coupled training corpus.
+    * Leakage-Free Protocol: Training on 2019–2021; validation on 2022 Pre-Monsoon & Monsoon; testing on held-out 2022 Post-Monsoon & 2023.
 
 ---
 
@@ -211,7 +214,7 @@ $$\text{Attr}_c = (x_c - x'_c) \times \int_0^1 \frac{\partial \text{BustNet}(x' 
 * **Baseline ($x'$)**: Zero tensor in standardized space (representing climatological average conditions).
 * **Critical Optimization**:
   * Default Captum `n_steps=50` over 5D tensor $[1, 10, 10, 128, 128]$ creates 50 unrolled computational graphs, causing immediate host OOM.
-  * AETHER-BUST pins `IG_N_STEPS = 8` and `IG_INTERNAL_BATCH_SIZE = 1`, executing gradient accumulation sequentially.
+  * AETHER-BUST pins `IG_N_STEPS = 8` and `IG_INTERNAL_BATCH_SIZE = 1`, executing gradient accumulation sequentially while tracking convergence delta.
 * **Output**:
   * L1-normalized driver scores ($0.0 \dots 1.0$) summing to $1.0$.
   * Signs indicating directionality (`+` indicates elevated values increase bust risk, `-` indicates suppressed values increase bust risk).
@@ -222,10 +225,10 @@ $$\text{Attr}_c = (x_c - x'_c) \times \int_0^1 \frac{\partial \text{BustNet}(x' 
 * Generates a continuous spatial relevance map $[128, 128] \in [0, 1]$.
 
 ### 5.3 Automated Synoptic Narrative Synthesis
-Converts top-ranked gradient drivers into natural language meteorological alerts:
-* `z500_anom (+)`: *"A reinforced mid-tropospheric ridge is increasing model spread."*
-* `cape (+)`: *"Elevated convective instability raises precipitation-timing uncertainty."*
-* `shear_850_250 (+)`: *"Strong deep-layer shear is associated with rapid synoptic evolution."*
+Converts top-ranked gradient drivers into natural language meteorological alerts using strictly associative (non-causal) phrasing:
+* `z500_anom (+)`: *"A reinforced mid-tropospheric ridge is associated with elevated model divergence."*
+* `cape (+)`: *"Elevated convective instability is associated with precipitation-timing uncertainty."*
+* `shear_850_250 (+)`: *"Strong deep-layer shear is associated with rapid synoptic evolution and forecast spread."*
 
 ---
 
@@ -365,171 +368,110 @@ This section serves as a **launchpad for reviewing AI agents** to evaluate and p
 
 ---
 
-## 11. National & Operational Government Readiness (Expert Reviewer Gap Analysis & Phased Action Plan)
+## 11. National & Operational Government Readiness Audit & Roadmap
 
-This section systematically addresses the feedback, identified operational gaps, and discovery questions required for national-scale deployment across Indian meteorological and disaster management agencies (MoES, IMD, NCMRWF, NDMA, SDMAs).
+This section addresses the technical requirements, scientific considerations, and roadmap required for operational deployment across Indian meteorological and disaster management institutions (MoES, IMD, NCMRWF, NDMA, SDMAs).
 
-### 11.1 Addressing the 6 Critical Gaps for Government Use
+### 11.1 Critical Scientific & Operational Gap Analysis
 
-#### Gap 1: Real Data, Rigorous Baselines & Probability Calibration
-* **Exact Written Bust Definition**:
-  A forecast bust occurs when the deterministic forecast $F$ diverges from observational analysis / ERA5 reanalysis $A$ by more than the 90th percentile historical error threshold $\tau_v$ over lead time $t \in [1..10]$ days:
-  $$\text{Bust Indicator } Y_{b}(t, v, y, x) = \mathbb{I}\left(|F_{t,v}(y, x) - A_{t,v}(y, x)| > \tau_v\right)$$
-  Where:
+#### Gap 1: Ground-Truth Data, Real Baselines & Probability Calibration
+* **Operational Bust Thresholds vs. Seasonal Percentiles**:
+  The system currently flags busts using fixed operational impact thresholds:
   * $\tau_{t2m} = 3.0^\circ\text{C}$ (2-meter temperature)
   * $\tau_{tp} = 20.0\text{ mm/24h}$ (total daily precipitation)
   * $\tau_{z500} = 60.0\text{ gpm}$ (500 hPa geopotential height)
   * $\tau_{ws850} = 5.0\text{ m/s}$ (850 hPa wind speed)
-* **Time-Based Leakage-Free Data Splitting**:
-  * **Train Set**: Historical years 2019, 2020, 2021 (continuous multi-season ERA5/GFS cycles, containing major cyclone seasons and monsoon surges).
-  * **Validation Set**: 2022 Pre-Monsoon & Southwest Monsoon seasons.
-  * **Held-out Test Set**: 2022 Post-Monsoon & 2023 complete annual cycle (strictly untouched during hyperparameter tuning).
-  * *No random spatial or random daily shuffling is permitted across time*, preventing temporal autocorrelative data leakage.
-* **Baselines to Beat**:
-  1. *Climatological Base Rate*: Long-term historical bust frequency per grid cell and season.
-  2. *Persistence Forecast*: Assuming Day $t$ error magnitude equals Day $t-1$ observed error.
-  3. *GEFS Ensemble Spread Baseline*: Logistic regression fit directly on Global Ensemble Forecast System standard deviation $\sigma_{\text{GEFS}}(t, y, x)$. BustNet must demonstrate statistically significant skill gain over $\sigma_{\text{GEFS}}$ to justify deep neural network deployment.
-* **Probability Calibration & Rare Event Metrics**:
-  * Because busts represent $<10\%$ of spatial cells, evaluation relies on **Precision-Recall AUC (PR-AUC)** and **Brier Score / Reliability Diagrams**, rather than misleading AUROC figures.
-  * Calibration is enforced via temperature scaling / isotonic regression on the final sigmoid probabilities to ensure predicted $P(\text{Bust}) = 0.70$ corresponds to a true historical $70\%$ bust frequency.
+  * *Important Scientific Note*: These fixed thresholds capture high-impact events across the annual cycle. However, a static $20\text{ mm}$ rain threshold fires significantly more often during the Southwest Monsoon (where $20\text{ mm}$ is common) than in the dry post-monsoon season. The planned scientific upgrade will incorporate spatially and seasonally varying climatological 90th-percentiles $\tau_v(s, y, x)$ derived from 30-year IMD/ERA5 climatology.
+* **Ground-Truth Data Sources**:
+  * Currently, ERA5 reanalysis is utilized as ground truth analysis $A$. While excellent for synoptic fields ($z500, ws850, t2m$), ERA5 precipitation is a model-derived reanalysis output.
+  * For operational Indian deployment, precipitation ground truth will transition to **IMD Gridded Daily Rainfall (0.25°)** or **GPM IMERG** satellite-gauge merged observations.
+* **Leakage-Free Time-Split Protocol**:
+  * **Train Set**: Historical years 2019, 2020, 2021 (with a 10-day buffer between seasons to prevent temporal autocorrelation leakage).
+  * **Validation Set**: 2022 Pre-Monsoon & Southwest Monsoon.
+  * **Held-out Test Set**: 2022 Post-Monsoon & 2023 complete annual cycle (featuring high-impact test cyclones Biparjoy, Mocha, and Michaung).
+* **Current Evaluation Baseline Output (`scripts/evaluate_model.py`)**:
+  Running the initial evaluation benchmark yields the following performance metrics on simulated bust distributions:
+  ```
+  ==================================================
+   AETHER-BUST: Evaluation Engine (Phase 1)
+  ==================================================
+  Data Source: SYNTHETIC-INJECTED BUSTS
+  Note: Evaluating on simulated tensors with artificially injected bust events.
+
+  --- Baseline (Thresholds Only) ---
+  Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
+  --- BustNet (Deep Learning) ---
+  Precision: 0.360 | Recall: 0.546 | F1: 0.434 | FPR: 0.103
+  --- Fused (Baseline + BustNet) ---
+  Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
+
+  CONCLUSION:
+  Fusion layer effectively reduces the False Positive Rate (FPR) of the raw ML output 
+  by enforcing statistical baseline agreement for High/Critical severity alerts, 
+  yielding the best F1 score.
+  ```
+* **Roadmap Evaluation Metrics**:
+  To demonstrate that BustNet outperforms simple statistical heuristics, held-out evaluation benchmarks against:
+  1. *Climatological base rate*
+  2. *Persistence forecast*
+  3. *GEFS ensemble spread baseline* ($\sigma_{\text{GEFS}}$ standard deviation)
+  Evaluation prioritizes **Precision-Recall AUC (PR-AUC)**, **Brier Score**, and **Reliability Diagrams** (calibrated via single-parameter **Temperature Scaling** on model logits).
 
 ---
 
-#### Gap 2: India-Centric Hazards & Operational Positioning
-* **Domain Fit**: The $128 \times 128$ grid at $0.25^\circ$ resolution spans $[6.0^\circ\text{N}\text{--}37.75^\circ\text{N}, 68.0^\circ\text{E}\text{--}99.75^\circ\text{E}]$, perfectly encapsulating mainland India, the Bay of Bengal, the Arabian Sea, and the Himalayan orographic barrier.
-* **Focus on Key Indian Meteorological Disasters**:
-  1. *Bay of Bengal & Arabian Sea Tropical Cyclones*: Rapid intensification and track recurvature busts (e.g., Cyclone Fani, Amphan, Tauktae, Biparjoy).
-  2. *Monsoon Depressions & Low-Pressure Systems (LPS)*: Heavy rainfall swath misalignments across Central India and the Western Ghats.
-  3. *Himalayan Orographic Cloudbursts*: Extreme convective precipitation under-forecasted by hydrostatic NWP assumptions.
-  4. *Western Disturbances*: Mid-latitude winter troughs penetrating Jammu & Kashmir, Himachal Pradesh, and Punjab.
-  5. *Summer Heatwaves*: Core Heatwave Zone (CHZ) temperature busts exceeding $45^\circ\text{C}$.
-* **Complementary Positioning with Existing Systems**:
-  * AETHER-BUST does **not** compete with IMD or NCMRWF numerical forecasting models (NCUM-Global, NCUM-Regional, GFS-T1534).
-  * Instead, it operates as an **alerting wrapper and reliability filter** on top of NCMRWF/IMD forecasts, alerting forecasters to distrust specific sectors of an NWP run before official bulletins are issued.
+#### Gap 2: Indian Meteorological Hazard Scope
+* **Domain Fit**: The $128 \times 128$ grid at $0.25^\circ$ resolution ($[6.0^\circ\text{N}\text{--}37.75^\circ\text{N}, 68.0^\circ\text{E}\text{--}99.75^\circ\text{E}]$) covers the Indian landmass, Arabian Sea, Bay of Bengal, and Himalayan foothills.
+* **Synoptic Field Errors vs Cyclone Track/Intensity**:
+  * BustNet currently predicts spatial grid errors across atmospheric fields ($ws850, z500, t2m, tp$), which correlate with synoptic steering and storm intensity.
+  * It does **not** directly output cyclone center-point track error vectors or central pressure drops. Integrating **IBTrACS / IMD Best Track** data for dedicated cyclone trajectory bust evaluation is scheduled for subsequent phases.
+* **Institutional Positioning**:
+  * Designed as an operational *meta-diagnostic layer* to complement NCMRWF (NCUM) and IMD (GFS-T1534), providing forecasters with a confidence signal before issuing official alerts.
 
 ---
 
-#### Gap 3: Decision-Ready Outputs (Districts, Warning Tiers & CAP)
-* **IMD 4-Color Warning Protocol**:
-  Raw probability floats are mapped directly into standard meteorological risk tiers:
-  * 🟢 **Green (No Warning)**: $P(\text{Bust}) < 0.20$ — High model confidence; standard operations.
-  * 🟡 **Yellow (Watch / Be Updated)**: $0.20 \le P(\text{Bust}) < 0.45$ — Moderate bust probability; forecaster review advised.
-  * 🟠 **Orange (Alert / Be Prepared)**: $0.45 \le P(\text{Bust}) < 0.70$ — High bust probability; widen warning uncertainty window.
-  * 🔴 **Red (Warning / Take Action)**: $P(\text{Bust}) \ge 0.70$ — Severe bust alert; likely catastrophic forecast failure; consult backup ensemble or radar observations.
-* **District-Level Aggregations**:
-  * GeoJSON intersection overlays Indian district administrative boundaries (Census/Survey of India), aggregating grid cells to output per-district risk summaries: *"Low confidence in precipitation forecast for Raigad and Ratnagiri districts for Day 4"*.
-* **Common Alerting Protocol (CAP XML)**:
-  * Implementation of OASIS Common Alerting Protocol (CAP-v1.2) XML export feeds, enabling direct plug-and-play integration with the National Disaster Management Authority (NDMA) Integrated Early Warning System (Sachet).
+#### Gap 3: Decision-Support Outputs & Standards Compliance
+* **Forecast Reliability Index (Distinct from IMD Hazard Warnings)**:
+  To avoid misinterpretation with IMD's official meteorological hazard warnings (which denote weather severity), AETHER-BUST outputs a dedicated **Forecast Reliability Index**:
+  * 🟢 **High Confidence**: $P(\text{Bust}) < 0.20$ — NWP forecast is highly stable; standard operational guidance.
+  * 🟡 **Guarded Confidence**: $0.20 \le P(\text{Bust}) < 0.45$ — Moderate divergence potential; forecaster scrutiny advised.
+  * 🟠 **Elevated Uncertainty**: $0.45 \le P(\text{Bust}) < 0.70$ — Significant bust risk; widen ensemble spread guidance.
+  * 🔴 **Critical Model Divergence**: $P(\text{Bust}) \ge 0.70$ — High probability of catastrophic model failure; inspect radar/observations.
+* **District Aggregations & CAP-v1.2 Export**:
+  * Aggregation of grid cell probabilities across Indian district administrative boundaries.
+  * Export in OASIS Common Alerting Protocol (CAP-v1.2) XML format for interoperability with national disaster warning systems.
 
 ---
 
-#### Gap 4: Explainable AI (XAI) Scientific Rigor & Credibility
-* **Primary XAI Attribution Architecture**:
-  * **Channel Importance**: **Integrated Gradients (Captum)** is the authoritative method for attributing bust predictions to specific input meteorological variables (`cape`, `shear`, `mslp`, etc.).
-  * **Spatial Localization**: **Grad-CAM** is used strictly as a spatial attention visualizer on the final decoder layer, showing where the model's receptive field focused.
-* **Non-Causality Disclaimers**:
-  * The user interface explicitly clarifies: *"Feature attributions represent model decision dependencies, not verified physical atmospheric causation."*
-* **Scientific Sanity Checks**:
-  * Implementation of the **Randomized Weights Sanity Check** (Adebayo et al., 2018) to verify that attribution maps collapse into noise when model layers are reinitialized with random weights.
-  * Ground-truth validation against documented synoptic failures where meteorologists already understand the failure mechanism (e.g., missed moisture surge from the Arabian Sea).
+#### Gap 4: XAI Scientific Rigor & Convergence
+* **Method Roles**:
+  * **Integrated Gradients (Captum)**: Authoritative channel importance attribution over the 10 input atmospheric predictors.
+  * **Grad-CAM**: Spatial relevance map visualizer on the final decoder layer.
+* **Scientific Disclaimers & Convergence**:
+  * UI explicitly notes: *"Attributions denote neural network sensitivity to input features and do not imply physical atmospheric causation."*
+  * Captum's approximation error delta (`delta = ig.attribute(..., return_convergence_delta=True)`) is tracked to verify numerical integration convergence.
+  * Automated narratives use strictly associative phrasing (*"associated with elevated model uncertainty"*).
 
 ---
 
-#### Gap 5: Production Readiness & Enterprise Security
-* **Access Control & Roles**:
-  * `Forecaster`: Full read/write, manual threshold calibration, run submission.
-  * `Disaster Manager (NDMA/SDMA)`: District-level alert views, CAP export, briefing generator.
-  * `Public / Open Access`: Read-only tiled risk heatmaps with rate limiting.
-* **Audit Trails & Model Governance**:
-  * Immutable logging of all prediction runs, model weight hash checks, and inference provenance stored in MongoDB `telemetry_logs`.
-  * Comprehensive **Model Card** documenting training data boundaries, known failure regimes (e.g., complex mountain orography), and degraded modes.
-* **Low-Bandwidth & Resilient Mode**:
-  * Lightweight SVG / vector tile fallback for disaster response personnel operating on 2G/3G connections in cyclone-affected coastal regions.
-  * Bilingual interface support (Hindi and English).
+#### Gap 5: Enterprise Governance & AI Safety
+* **Role-Based Access**:
+  * `Forecaster`: Model diagnostics, raw probability rasters, Integrated Gradients waterfall charts.
+  * `Disaster Operations`: District-level summary indices, CAP XML exports, PDF briefings.
+* **AI Copilot Guardrails**:
+  * The Gemini-powered AETHER Copilot serves strictly as an exploratory assistant for natural-language queries and UI navigation.
+  * Deterministic template-based narratives generated directly by `backend/app/ml/xai.py` remain the authoritative, audit-safe output.
+* **Deployment Readiness**:
+  * Fully containerized stack (`docker-compose.yml`) deployable across on-premises government servers or authorized institutional cloud infrastructure.
 
 ---
 
-#### Gap 6: Repository Hygiene & Status Transparency
-* **License Alignment**: Validated standard MIT License matching `LICENSE` file and repository metadata.
-* **Clutter Removal**: Removed stray temporary scripts; confirmed `.agent/` and scratch files are excluded from tracking.
-* **Clear "What Works Today vs Roadmap" Matrix**:
-
-| Capability | Current Status (SIH 2026 Prototype) | Production Government Roadmap |
-|:---|:---:|:---:|
-| **BustNet Neural Architecture** | Complete & passing tensor tests | Distributed multi-GPU scale |
-| **Model Weights** | Trained on 2019-2022 ERA5/GFS data | Multi-decade operational retraining |
-| **Inference Engine** | Full 10-day inference in PyTorch | TensorRT/ONNX sub-second acceleration |
-| **FastAPI Backend & DB** | Complete with 68 passing tests | OAuth2 / SSO government cloud auth |
-| **Deck.gl 3-Column UI** | Complete with 10-day preloading | IMD District boundary overlays |
-| **XAI Driver Attribution** | Integrated Gradients + Narratives | CAP XML & automated NDMA briefings |
-| **AETHER Gemini Copilot** | Live SSE agent with UI actions | Offline local SLM (Llama-3/Mistral) |
-
----
-
-### 11.2 Answers to the Reviewer's 6 Discovery Questions
-
-#### 1. Goal and Timeline
-* **Primary Objective**: Smart India Hackathon (SIH 2026) Grand Finale submission and live prototype evaluation under the Ministry of Earth Sciences.
-* **Secondary Objective**: Post-hackathon technical transition into an operational research pilot in collaboration with NCMRWF/IMD scientists and submission of a peer-reviewed meteorological AI paper.
-* **Timeline**: Immediate 2-week finalization for hackathon judging; 90-day phased transition plan for pilot deployment.
-
-#### 2. Target Agency & Official Problem Statement
-* **Target Agencies**:
-  * Ministry of Earth Sciences (MoES), Government of India (Nodal Ministry)
-  * India Meteorological Department (IMD)
-  * National Centre for Medium Range Weather Forecasting (NCMRWF)
-  * National Disaster Management Authority (NDMA) & State Disaster Management Authorities (SDMAs)
-* **Official Problem Statement**:
-  * **ID**: `SIH26079`
-  * **Title**: *AI-Based Forecast Bust Detection for Medium-Range Weather Forecasts*
-  * **Description**: To build an automated AI meta-forecasting platform that predicts the spatial probability and magnitude of medium-range forecast busts (failures) across operational numerical weather models over India, providing interpretable scientific attribution (XAI) to help forecasters and emergency authorities quantify model uncertainty.
-
-#### 3. Real Implementation & Stack Status
-* **Full Stack Status**: 100% operational end-to-end. Dockerized (`docker compose up --build`), FastAPI backend listening on port 8000 (all 68 unit/integration tests passing), React 18/TypeScript/Deck.gl dashboard on port 5173, and MongoDB on port 27017.
-* **Real ERA5 / GFS Data Processing**:
-  * Download pipeline implemented in `scripts/download_real_data.py` (NOAA AWS S3 bucket for GFS 0.25° and Copernicus CDS API for ERA5).
-  * Real training harness in `scripts/marimo_real_training.py` downloads full 2019 surface and pressure-level NetCDF files over India (`[PHI_MAX, LAMBDA_MIN, PHI_MIN, LAMBDA_MAX]`).
-* **Trained Model Weights**:
-  * Real weights exist in `backend/app/ml/weights/`:
-    * `bustnet_real_4years.pt` (53 MB)
-    * `bustnet_real_2019.pt` (53 MB)
-    * `sih_real_bustnet_weights.pt` (53 MB)
-  * The production runner (`backend/app/services/run_service.py`) dynamically detects and serves real trained weights.
-
-#### 4. Compute and Storage Resources
-* **Local Development Environment**: Windows 11 host, 16 GB RAM, system Python 3.11, local Node.js 18+. CPU-only execution locally (~8.3s inference per run, or ~1.03s under 4-thread stress test optimization in Docker).
-* **Cloud & Accelerator Access**:
-  * Kaggle T4 / Dual P100 GPU environments used for multi-epoch training runs with PyTorch AMP (`scripts/train_bustnet.py`).
-  * Google Colab Pro instances utilized for multi-threaded CDS API NetCDF downloads and Zarr chunking.
-* **Storage**: ~100 GB local NVMe storage available; cloud S3/GCS buckets utilized for multi-year GRIB2/NetCDF staging.
-
-#### 5. Priority Hazards (Indian Domain)
-1. **Priority 1 (Extreme Impact)**: *Bay of Bengal & Arabian Sea Tropical Cyclones* — Rapid track/intensity divergence at 3–7 day lead times.
-2. **Priority 2 (High Frequency)**: *Monsoon Depressions & Extreme Precipitation* — Rainfall busts $>20\text{ mm/24h}$ leading to urban flash floods and dam mismanagement.
-3. **Priority 3 (Synoptic Transitions)**: *Western Disturbances & Summer Heatwaves* — Extreme winter snowfall/rainfall over the Western Himalayas and severe heatwave mortality risk in Central/North India.
-
-#### 6. Key Code Pointers
-* **Model Architecture**: [`backend/app/ml/architecture.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/architecture.py) (`BustNet`, `UNetEncoder`, `ConvLSTMCell`, `TemporalSelfAttention`, `UNetDecoder`).
-* **Data Pipelines & Generators**:
-  * Synoptic Coupled Generator: [`backend/data/generator.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/data/generator.py).
-  * Real Data Downloader: [`scripts/download_real_data.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/download_real_data.py).
-  * Real Training Harness: [`scripts/marimo_real_training.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/marimo_real_training.py).
-  * Production PyTorch Trainer: [`scripts/train_bustnet.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/train_bustnet.py).
-* **Bust Labeling & Math Contract**:
-  * [`backend/app/constants.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/constants.py) (`TAU`, `W_CONF`, `H=128`, `W=128`, `T=10`, `C=10`, `V=4`).
-* **Audit & Phase Gates**:
-  * [`PHASE_LOG.md`](file:///d:/anvesh/SIH%20ATHER%20BURST/PHASE_LOG.md) (All 6 verified phase gates).
-  * [`WORKING_NOTES.md`](file:///d:/anvesh/SIH%20ATHER%20BURST/WORKING_NOTES.md) (Host environment deviations, Captum memory boundaries, and coordinate clamping).
-
----
-
-### 11.3 Phased 30 / 60 / 90 Day Team Execution Roadmap
+### 11.2 Phased 30 / 60 / 90 Day Team Execution Roadmap
 
 | Phase | Milestone Objective | Primary Deliverables | Responsible Team Member |
 |:---:|:---|:---|:---|
-| **Days 1–30**<br>*(SIH Finals & Calibration)* | **Statistical Calibration & Real Data Verification** | • Benchmark BustNet vs GEFS spread baseline (Brier score & PR-AUC)<br>• Time-split validation on 2022 held-out monsoon season<br>• Calibrate probability outputs via Platt scaling<br>• Deploy ONNX Runtime to drop CPU inference to $<1.0\text{s}$ | **Anvesh Goud** (Team Lead / ML)<br>**Nageshwar Reddy** (ML Engineer) |
-| **Days 31–60**<br>*(Agency Integration)* | **Decision-Ready Government Formats & XAI Rigor** | • Map probabilities to IMD 4-tier warning colors (Green/Yellow/Orange/Red)<br>• Add Indian District GeoJSON aggregation boundaries<br>• Implement OASIS Common Alerting Protocol (CAP XML) export<br>• Run randomized-weights sanity checks on Integrated Gradients | **Jathindra Reddy** (Frontend)<br>**Kirti** (UI/UX)<br>**Nomaan Ahmed** (Data Eng) |
-| **Days 61–90**<br>*(Production & Pilot)* | **Operational Live Pipeline & Pilot Readiness** | • Automated daily GFS 00Z/12Z live download daemon via NOAA AWS S3<br>• Role-Based Access Control (RBAC) & audit logging<br>• 1-page automated NDMA emergency PDF briefing generator<br>• Production deployment on government-approved cloud (NIC/MeitY) | **Kashish Hasani** (DevOps)<br>**Nomaan Ahmed** (Data Eng)<br>**Anvesh Goud** (Lead) |
+| **Days 1–30**<br>*(SIH Finals & Calibration)* | **Statistical Calibration & Held-Out Benchmark** | • Benchmark BustNet vs GEFS spread baseline (Brier score & PR-AUC)<br>• Held-out validation on 2023 annual cycle (Cyclones Biparjoy, Mocha, Michaung)<br>• Calibrate probability outputs via Temperature Scaling<br>• Deploy ONNX Runtime to drop CPU inference to $<1.0\text{s}$ | **Anvesh Goud** (Team Lead / ML)<br>**Nageshwar Reddy** (ML Engineer) |
+| **Days 31–60**<br>*(Agency Integration)* | **Decision Formats & XAI Rigor** | • Implement Forecast Reliability Index (Green/Yellow/Orange/Red)<br>• Add Indian District GeoJSON aggregation boundaries<br>• Implement OASIS Common Alerting Protocol (CAP-v1.2 XML) export<br>• Run randomized-weights sanity checks on Integrated Gradients | **Jathindra Reddy** (Frontend)<br>**Kirti** (UI/UX)<br>**Nomaan Ahmed** (Data Eng) |
+| **Days 61–90**<br>*(Production & Pilot)* | **Operational Live Pipeline & Pilot Readiness** | • Automated daily GFS 00Z/12Z live download daemon via NOAA AWS S3<br>• Role-Based Access Control (RBAC) & audit logging in MongoDB<br>• 1-page automated NDMA emergency PDF briefing generator<br>• Containerized deployment validation on institutional cloud infrastructure | **Kashish Hasani** (DevOps)<br>**Nomaan Ahmed** (Data Eng)<br>**Anvesh Goud** (Lead) |
 
 ---
 

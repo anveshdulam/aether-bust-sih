@@ -20,18 +20,19 @@
 - **Where to look:** Open the map → Select the 'Bust' layer → Click any flagged point → View the XAI attribution panel → Ask the AETHER chatbot for a deeper analysis.
 
 ## ✅ What's Real vs Simulated
-| Component | Status |
-|---|---|
-| BustNet architecture (U-Net + ConvLSTM) | Implemented |
-| Data pipeline (GFS/ERA5 downloaders) | Implemented, tested on local environments |
-| Training data | 4 Years of Historical Real Data (Continuous ERA5/GFS, 2019-2022) |
-| Model weights | Trained on Real Data |
-| Integrated Gradients attribution | Implemented |
-| Dashboard, API, chatbot | Implemented |
-| Validation on held-out real busts | In progress: [train 2019–2021 / test 2022] |
+| Component | Status | Details |
+|---|---|---|
+| **BustNet architecture** (U-Net + ConvLSTM + Temporal Attention) | Implemented | Strict tensor contract $[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$ |
+| **Data pipeline** (GFS/ERA5 downloaders) | Implemented | Scripts in `scripts/download_real_data.py` (NOAA AWS S3 & Copernicus CDS API) |
+| **Training split** (Leakage-free temporal split) | Implemented | Train on 2019–2021; Hold out 2022 (validation) & 2023 (test) |
+| **Model weights** | Available | Pretrained on 2019 cyclone year (`bustnet_real_2019.pt`) & synoptic corpus (`bustnet.pt`) |
+| **Local demo mode** | Implemented | Lightweight physically-coupled synoptic generator & sample NetCDF slices |
+| **Integrated Gradients attribution** | Implemented | Captum-based driver attribution with convergence delta tracking |
+| **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend (68 tests passing), React/Deck.gl UI, Gemini SSE Copilot |
+| **Held-out validation on real 2023 busts** | In Progress | Benchmarking PR-AUC and Brier score against GEFS ensemble spread baseline |
 
 ## Problem & Why Existing Approaches Fall Short
-**What is a "Bust"?** A forecast bust is defined as a scenario where a deterministic weather model (like GFS) deviates from the actual ground truth (like ERA5 reanalysis) by a catastrophic margin. In this system, a bust occurs when the predicted variable's error exceeds the 90th percentile of historical errors.
+**What is a "Bust"?** A forecast bust occurs when a deterministic numerical weather model (like GFS) deviates from observational analysis (like ERA5) by an extreme margin exceeding operational failure thresholds $\tau_v$ ($3.0^\circ\text{C}$ for $t2m$, $20\text{ mm/24h}$ for $tp$, $60\text{ gpm}$ for $z500$, $5.0\text{ m/s}$ for $ws850$). In future iterations, these fixed thresholds will be augmented with localized seasonal 90th-percentiles.
 
 Ensemble forecast spread indicates general uncertainty, but fails to definitively predict *where* and *why* a specific deterministic forecast will bust. While new AI weather models (like Pangu-Weather) predict the weather itself, they don't predict the *failures* of operational numerical models.
 

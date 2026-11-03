@@ -137,12 +137,12 @@ def narrative(d, var_name, region_label, drivers):
     d1 = drivers[0]
     d2 = drivers[1]
     
-    synoptic_clause = "Anomalous large-scale flow is elevating model uncertainty."
+    synoptic_clause = "Anomalous large-scale flow is associated with elevated forecast uncertainty."
     if d1["code"] == "z500_anom" and d1["sign"] == "+":
-        synoptic_clause = "A reinforced mid-tropospheric ridge is increasing model spread."
+        synoptic_clause = "A reinforced mid-tropospheric ridge is associated with elevated model divergence."
     elif d1["code"] == "cape":
-        synoptic_clause = "Elevated convective instability raises precipitation-timing uncertainty."
+        synoptic_clause = "Elevated convective instability is associated with precipitation-timing uncertainty."
     elif d1["code"] == "shear_850_250":
-        synoptic_clause = "Strong deep-layer shear is associated with rapid synoptic evolution."
+        synoptic_clause = "Strong deep-layer shear is associated with rapid synoptic evolution and forecast spread."
         
-    return f"Day {d} bust risk for {var_name} over {region_label} is driven primarily by {d1['code']} ({int(d1['score']*100)}%, {d1['sign']}) and {d2['code']} ({int(d2['score']*100)}%, {d2['sign']}). {synoptic_clause}"
+    return f"Day {d} bust risk for {var_name} over {region_label} is associated primarily with {d1['code']} ({int(d1['score']*100)}%, {d1['sign']}) and {d2['code']} ({int(d2['score']*100)}%, {d2['sign']}). {synoptic_clause}"
