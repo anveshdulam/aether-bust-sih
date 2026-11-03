@@ -1,7 +1,7 @@
 # 🌩️ AETHER-BUST
 **An AI console that predicts when and where weather forecast models will fail, and explains why.**
 
-[📄 SIH presentation](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf)
+[📄 SIH presentation](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) | [📖 Complete Architecture & Context Guide](PROJECT_CONTEXT.md)
 
 ## SIH 2026 Details
 | | |
