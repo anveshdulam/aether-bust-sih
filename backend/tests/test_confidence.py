@@ -7,6 +7,6 @@ def test_confidence():
     
     assert conf.shape == (10, 128, 128)
     assert conf.dtype == np.float32
-    assert (conf >= 0).all() and (conf <= 100).all()
+    assert (conf >= 0).all() and (conf <= 1.0).all()
     
-    assert np.allclose(conf, 100.0)
+    assert np.allclose(conf, 1.0)

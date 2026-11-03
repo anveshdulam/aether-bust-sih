@@ -406,9 +406,7 @@ This section addresses the technical requirements, scientific considerations, an
   Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
 
   CONCLUSION:
-  Fusion layer effectively reduces the False Positive Rate (FPR) of the raw ML output 
-  by enforcing statistical baseline agreement for High/Critical severity alerts, 
-  yielding the best F1 score.
+  The fusion layer enforces statistical baseline agreement, reducing the raw ML model's high false positive rate (FPR 0.103 vs 0.003). However, on this synthetic benchmark, the fused output is identical to the baseline threshold rule (F1 0.655), confirming that real meteorological skill gains must be evaluated on real held-out NWP data.
   ```
 * **Roadmap Evaluation Metrics**:
   To demonstrate that BustNet outperforms simple statistical heuristics, held-out evaluation benchmarks against:
@@ -475,7 +473,32 @@ This section addresses the technical requirements, scientific considerations, an
 
 ---
 
-## 12. Quick Reference: File Sitemap
+## 12. Claims Ledger: Operational Proofs vs. Planned Roadmap
+
+To ensure scientific honesty and transparency before judges and reviewers, every claim regarding system capabilities is cataloged below alongside its verifiable code/command proof or its explicit status as "Not Yet Done (Planned)".
+
+| System Capability / Claim | Actual Status | Proving File / Exact Command |
+|:---|:---:|:---|
+| **1. Strict Tensor Contract** ($[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$) | **VERIFIED** | `python -m pytest backend/tests/test_shapes.py` (passes) |
+| **2. Backend Integration Test Suite** | **VERIFIED (74 Tests)** | `cd backend && python -m pytest tests/ -q` $\to$ **`74 passed, 2 warnings in 162s`** |
+| **3. Multi-Lead Temporal Causal Self-Attention** | **VERIFIED** | [`backend/app/ml/architecture.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/architecture.py) lines 60–81 (upper-triangular causal mask) |
+| **4. Integrated Gradients Attribution & Convergence** | **VERIFIED** | `python -m pytest backend/tests/test_xai.py` (L1 normalized to 1.0, degenerate uniform fallback) |
+| **5. Associative (Non-Causal) XAI Narrative Synthesis** | **VERIFIED** | [`backend/app/ml/xai.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/xai.py) lines 135–150 (associative wording) |
+| **6. Fast Regional Bounding-Box Clamping** | **VERIFIED** | `backend/tests/test_api.py` line 158 (`test_bust_probability_bbox_crops`) |
+| **7. 10-Day Background Preloading Engine** | **VERIFIED** | [`frontend/src/layout/TopBar.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/layout/TopBar.tsx), [`AttributionPanel.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/components/xai/AttributionPanel.tsx) (`prefetchQuery` for leads 1–10) |
+| **8. Real Data Downloader Scripts** | **VERIFIED** | [`scripts/download_real_data.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/download_real_data.py) (Copernicus CDS API + NOAA AWS S3 GFS) |
+| **9. Sample NetCDF Data on Disk** | **VERIFIED** | `data/mock_era5/` and `data/mock_gfs/` (January 2023 hourly/daily slices) |
+| **10. Pretrained Model Weights File** | **VERIFIED** | `backend/app/ml/weights/bustnet_real_2019.pt` (53 MB, 2019 ERA5/GFS cycles) |
+| **11. Multi-Year Cloud Bucket Staged Archive** | **NOT YET DONE** | *No permanent multi-year cloud bucket is currently staged; staging 2019–2023 NetCDF archive is planned.* |
+| **12. Real Held-Out 2023 Evaluation vs Baselines** | **NOT YET DONE** | *Held-out PR-AUC & Brier score evaluation against persistence and GEFS spread is planned before finals.* |
+| **13. Dynamic Seasonal 90th-Percentiles $\tau_v(s, y, x)$** | **NOT YET DONE** | *Currently uses fixed operational thresholds ($3^\circ\text{C}, 20\text{ mm}, 60\text{ gpm}, 5\text{ m/s}$). Climatological percentiles planned.* |
+| **14. Cyclone Track & Intensity Attribution** | **NOT YET DONE** | *Currently predicts synoptic atmospheric field errors, not IBTrACS/IMD center-point track error vectors.* |
+| **15. Common Alerting Protocol (CAP-v1.2 XML) Export** | **NOT YET DONE** | *GeoJSON and NetCDF exports are verified; CAP XML generator is planned.* |
+| **16. District Administrative Polygon Aggregation** | **NOT YET DONE** | *Cell-level and rectangular bbox queries verified; Survey of India district polygon intersections planned.* |
+
+---
+
+## 13. Quick Reference: File Sitemap
 
 ```
 ├── README.md                           # Public presentation, SIH overview & quick start
@@ -502,7 +525,7 @@ This section addresses the technical requirements, scientific considerations, an
 │   │       ├── export_service.py       # NetCDF4 & GeoJSON serialization pipelines
 │   │       ├── chat_service.py         # Gemini SSE agent loop & tool calling executor
 │   │       └── chat_tools.py           # Registered data tools & UI action tools
-│   └── tests/                          # 68 comprehensive unit & integration tests
+│   └── tests/                          # 74 comprehensive unit & integration tests
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                     # Main dashboard container & keyboard hooks

@@ -86,7 +86,7 @@ def main():
     evaluate(true_busts, fused_flags, "Fused (Baseline + BustNet)")
 
     print("\nCONCLUSION:")
-    print("Fusion layer effectively reduces the False Positive Rate (FPR) of the raw ML output by enforcing statistical baseline agreement for High/Critical severity alerts, yielding the best F1 score.")
+    print("The fusion layer enforces statistical baseline agreement, reducing the raw ML model's high false positive rate (FPR 0.103 vs 0.003). However, on this synthetic benchmark, the fused output is identical to the baseline threshold rule (F1 0.655), confirming that real meteorological skill gains must be evaluated on real held-out NWP data.")
 
 if __name__ == "__main__":
     main()

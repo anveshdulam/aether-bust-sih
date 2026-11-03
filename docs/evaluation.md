@@ -12,4 +12,4 @@ Precision: 0.360 | Recall: 0.546 | F1: 0.434 | FPR: 0.103
 Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
 
 CONCLUSION:
-Fusion layer effectively reduces the False Positive Rate (FPR) of the raw ML output by enforcing statistical baseline agreement for High/Critical severity alerts, yielding the best F1 score.
+The fusion layer enforces statistical baseline agreement, reducing the raw ML model's high false positive rate (FPR 0.103 vs 0.003). However, on this synthetic benchmark, the fused output is identical to the baseline threshold rule (F1 0.655), confirming that real meteorological skill gains must be evaluated on real held-out NWP data.
