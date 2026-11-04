@@ -1,1 +1,1 @@
-export * from './ThreeColumnLayout';
+export * from '../../layout/ThreeColumnLayout';

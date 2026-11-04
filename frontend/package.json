@@ -10,8 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run --exclude e2e/**",
     "e2e": "playwright test",
-    "tells": "node scripts/tells.mjs",
-    "prebuild": "npm run tells"
+    "tells": "node scripts/tells.mjs"
   },
   "dependencies": {
     "@deck.gl/core": "9.0.20",

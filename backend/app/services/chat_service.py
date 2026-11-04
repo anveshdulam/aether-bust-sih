@@ -23,10 +23,8 @@ class ChatAgent:
             
     def _get_provenance(self, run_id: str) -> str:
         # Check if the model weights are untrained or real
-        if "4years" in self.settings.MODEL_WEIGHTS_PATH:
-            return "Real ERA5/GFS data (2019-2022) with trained BustNet weights."
-        elif "real" in self.settings.MODEL_WEIGHTS_PATH:
-            return "Real ERA5/GFS data with trained BustNet weights."
+        if "real" in self.settings.MODEL_WEIGHTS_PATH:
+            return "Real ERA5/GFS data with trained BustNet weights (2019 extreme weather season)."
         return "Synthetic generated data with untrained model weights."
 
     def build_system_prompt(self, run_id: str) -> str:

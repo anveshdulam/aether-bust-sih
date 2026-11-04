@@ -80,7 +80,7 @@ export const AttributionPanel = () => {
     }).sort((a, b) => b.score - a.score);
 
     return (
-      <div className="flex flex-col h-full font-mono text-sm pr-2">
+      <div className="flex flex-col min-h-0 font-mono text-sm">
         <div className="mb-6">
           <div className="text-11 uppercase tracking-widest text-ink-dim mb-2 border-b border-line pb-1">
             Global Attribution (Day {leadTime})
@@ -142,7 +142,7 @@ export const AttributionPanel = () => {
   });
 
   return (
-    <div className="flex flex-col h-full font-mono text-sm pr-2">
+    <div className="flex flex-col min-h-0 font-mono text-sm">
       <div className="mb-6">
         <div className="text-11 uppercase tracking-widest text-ink-dim mb-2 border-b border-line pb-1">
           Cell Context
@@ -172,14 +172,14 @@ export const AttributionPanel = () => {
           
           {/* Baseline Bar */}
           <div className="flex justify-between items-center text-[11px] py-1 group">
-            <div className="w-[70px] text-ink-dim pr-3 text-right">Baseline</div>
-            <div className="flex-1 h-4 relative bg-inset">
+            <div className="w-24 shrink-0 text-text-muted pr-2 text-right truncate">Baseline</div>
+            <div className="flex-1 h-4 relative bg-bg-inset rounded-xs overflow-hidden">
               <div 
-                className="absolute top-0 bottom-0 bg-ink-dim/50 transition-all duration-1000"
+                className="absolute top-0 bottom-0 bg-text-muted/40 transition-all duration-1000"
                 style={{ left: '0%', width: `${BASELINE * 100}%` }}
               />
             </div>
-            <div className="w-[45px] text-right text-ink-dim">{(BASELINE * 100).toFixed(0)}%</div>
+            <div className="w-12 shrink-0 text-right text-text-muted font-mono">{(BASELINE * 100).toFixed(0)}%</div>
           </div>
 
           {/* Driver Bars */}
@@ -189,11 +189,11 @@ export const AttributionPanel = () => {
             const width = Math.abs(bar.end - bar.start) * 100; // Use actual clamped difference
             
             return (
-              <div key={bar.channel_code + idx} className="flex justify-between items-center text-[11px] py-1 group hover:bg-inset">
-                <div className="w-[70px] text-ink pr-3 text-right truncate" title={bar.channel_name}>
-                  {bar.channel_code}
+              <div key={bar.channel_code + idx} className="flex justify-between items-center text-[11px] py-1 group hover:bg-bg-raised/40 rounded transition-colors">
+                <div className="w-24 shrink-0 text-text-primary pr-2 text-right truncate" title={bar.channel_name || bar.channel_code}>
+                  {bar.channel_code.replace('_250', '')}
                 </div>
-                <div className="flex-1 h-4 relative bg-inset/50 group-hover:bg-inset">
+                <div className="flex-1 h-4 relative bg-bg-inset rounded-xs overflow-hidden">
                   <div 
                     className={`absolute top-0 bottom-0 transition-all duration-1000 ${isPos ? 'bg-[#D0702F]' : 'bg-[#5A8F70]'}`}
                     style={{ left: `${leftEdge}%`, width: `${width}%` }}
@@ -201,12 +201,12 @@ export const AttributionPanel = () => {
                   {/* Connective tick */}
                   {idx > 0 && (
                      <div 
-                        className="absolute top-[-4px] h-[8px] w-px bg-line opacity-50"
+                        className="absolute top-0 bottom-0 w-px bg-border-strong opacity-80"
                         style={{ left: `${bar.start * 100}%` }}
                      />
                   )}
                 </div>
-                <div className={`w-[45px] text-right ${isPos ? 'text-[#D0702F]' : 'text-[#5A8F70]'}`}>
+                <div className={`w-12 shrink-0 text-right font-mono font-medium ${isPos ? 'text-[#D0702F]' : 'text-[#5A8F70]'}`}>
                   {isPos ? '+' : ''}{(bar.diff * 100).toFixed(0)}%
                 </div>
               </div>
@@ -214,15 +214,15 @@ export const AttributionPanel = () => {
           })}
           
           {/* Final Bar */}
-          <div className="flex justify-between items-center text-[11px] py-1 border-t border-line mt-2 pt-2 group">
-            <div className="w-[70px] text-ink font-bold pr-3 text-right">Final Risk</div>
-            <div className="flex-1 h-4 relative bg-inset">
+          <div className="flex justify-between items-center text-[11px] py-1 border-t border-border mt-2 pt-2 group">
+            <div className="w-24 shrink-0 text-text-primary font-bold pr-2 text-right truncate">Final Risk</div>
+            <div className="flex-1 h-4 relative bg-bg-inset rounded-xs overflow-hidden">
               <div 
                 className="absolute top-0 bottom-0 bg-status-red transition-all duration-1000"
                 style={{ left: '0%', width: `${currentBase * 100}%` }}
               />
             </div>
-            <div className="w-[45px] text-right text-status-red font-bold">{(currentBase * 100).toFixed(0)}%</div>
+            <div className="w-12 shrink-0 text-right text-status-red font-bold font-mono">{(currentBase * 100).toFixed(0)}%</div>
           </div>
         </div>
       </div>
@@ -236,7 +236,6 @@ export const AttributionPanel = () => {
         </div>
       </div>
 
-      <div className="flex-1" />
       <div className="text-[10px] text-ink-dim border-t border-line pt-2 mt-4">
         Attribution computed via Captum Integrated Grads on BustNet v1.
       </div>

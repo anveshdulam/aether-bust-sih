@@ -24,11 +24,11 @@
 |---|---|---|
 | **BustNet architecture** (U-Net + ConvLSTM + Temporal Attention) | Implemented | Strict tensor contract $[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$ |
 | **Data pipeline** (GFS/ERA5 downloaders) | Implemented | Scripts in `scripts/download_real_data.py` (NOAA AWS S3 & Copernicus CDS API) |
-| **Training split** (Leakage-free temporal split) | Implemented | Train on 2019–2021; Hold out 2022 (validation) & 2023 (test) |
+| **Training split** (Leakage-free temporal split) | Defined, not yet used for training | Leakage-free split protocol defined: Train on 2019–2021; Hold out 2022 (validation) & 2023 (test); retraining on GPU planned |
 | **Model weights** | Available | Pretrained on 2019 cyclone year (`bustnet_real_2019.pt`) & synoptic corpus (`bustnet.pt`) |
 | **Local demo mode** | Implemented | Lightweight physically-coupled synoptic generator & sample NetCDF slices |
 | **Integrated Gradients attribution** | Implemented | Captum-based driver attribution with convergence delta tracking |
-| **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend (68 tests passing), React/Deck.gl UI, Gemini SSE Copilot |
+| **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend (74 backend tests passing), React/Deck.gl UI, Gemini SSE Copilot |
 | **Held-out validation on real 2023 busts** | In Progress | Benchmarking PR-AUC and Brier score against GEFS ensemble spread baseline |
 
 ## Problem & Why Existing Approaches Fall Short
@@ -60,8 +60,9 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 | `C` | Toggle Compare Mode (Baseline Error Overlay) |
 | `Escape` | Deselect region and close XAI attribution panel |
 
-## Screenshots / GIFs
-*(To be added by team)*
+## Screenshots & Operational Console
+![AETHER-BUST Operational Console](docs/screenshots/aether_bust_console.png)
+*Figure 1: Live AETHER-BUST Operational Console showing Deck.gl geospatial probability raster over the Indian domain, interactive 10-day lead-time scrubber, target variable controls ($t2m, tp, z500, ws850$), confidence telemetry horizon, and regional Integrated Gradients XAI attribution.*
 
 ## Tech Stack
 - **Frontend:** React 18, Node 18+, TypeScript, Vite, Tailwind CSS, Zustand, Deck.gl, Leaflet
@@ -90,7 +91,7 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 | Variable | Purpose | Required |
 |---|---|---|
 | `MONGO_URI` | MongoDB connection string | Yes |
-| `MODEL_WEIGHTS_PATH` | Path to PyTorch `.pt` weights | Yes (Weights are included in repo at `backend/app/ml/weights/bustnet_real_4years.pt`) |
+| `MODEL_WEIGHTS_PATH` | Path to PyTorch `.pt` weights | Optional (Default: empty string. If blank or checkpoint file not found, system falls back cleanly to physical statistical baseline; for ML inference with local weights, set e.g. `backend/app/ml/weights/bustnet_real_2019.pt`) |
 | `GEMINI_API_KEY` | API key for the AETHER Chatbot | No (Chatbot disabled without it) |
 | `CDSAPI_KEY` | Copernicus API Key for historical data | No (For training only) |
 
@@ -105,11 +106,13 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 ## Evaluation Plan
 | Metric | Purpose | Result |
 |---|---|---|
-| Training / validation MSE | Convergence | Validated (Converged to 0.0217) |
-| AUROC | Bust classification | Planned |
-| Brier score | Probability calibration | Planned |
+| Training / validation MSE | Convergence | Initial training loss on 2019 regional corpus converged to 0.0217 |
+| PR-AUC (Precision-Recall AUC) | Primary rare-event bust metric | Planned (benchmarking BustNet vs GEFS ensemble spread on 2023 holdout) |
+| AUROC | Bust classification discrimination | Planned |
+| Brier score & Brier Skill Score (BSS) | Probability calibration vs climatology | Planned |
+| Reliability Diagrams | Visual calibration curve checking under/over-confidence | Planned |
 | MAE / RMSE | Error-magnitude accuracy | Planned |
-| Inference latency | Feasibility | GPU-accelerated (<1.5s on RTX 6000 for one 10-day run) |
+| Inference latency | Operational feasibility | Measured: p95 = 1.038s under 4 threads in Docker (local CPU), ~8.3s single-threaded CPU |
 
 ## SIH Evaluation Criteria
 - **Innovation:** Predicting the *failure* of models rather than predicting the weather itself. Applying XAI (Integrated Gradients) to meteorology.
@@ -120,7 +123,7 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 
 ## Limitations
 - False alarm rates and misses need rigorous quantification across decadal datasets.
-- Current weights are regional and trained on 4 years of extreme weather data; global generalizability requires further training.
+- Current real weights (`bustnet_real_2019.pt`) are regional and trained on the 2019 extreme weather year (Fani, Vayu, Bulbul); retraining across the multi-year 2019–2021 corpus and global generalizability requires further training.
 
 ## Roadmap
 - Integrate ECMWF operational forecasts alongside GFS.

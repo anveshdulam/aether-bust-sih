@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Send, Bot, User, Loader2, Zap } from 'lucide-react';
+import { X, Send, Bot, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAppStore } from '../../store/useAppStore';
@@ -190,39 +190,41 @@ export function ChatWidget() {
   };
 
   return (
-    <div className="absolute bottom-24 right-6 w-96 max-h-[calc(100vh-8rem)] bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl shadow-black/50 flex flex-col z-50 overflow-hidden transform transition-all duration-300">
+    <div className="absolute bottom-20 right-6 w-96 max-w-[calc(100vw-2rem)] max-h-[calc(100vh-6rem)] h-[580px] bg-bg-panel border border-border rounded-xl shadow-2xl shadow-black/80 flex flex-col z-50 overflow-hidden transition-all duration-200">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 bg-gradient-to-r from-blue-700 to-blue-600 border-b border-blue-800">
-        <div className="flex items-center space-x-3">
-          <div className="relative">
-            <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center shadow-sm">
-              <Bot size={22} className="text-blue-600" />
+      <div className="flex items-center justify-between px-4 py-3 bg-bg-raised border-b border-border">
+        <div className="flex items-center space-x-3 min-w-0">
+          <div className="relative shrink-0">
+            <div className="w-9 h-9 bg-accent/20 border border-accent/40 rounded-full flex items-center justify-center shadow-sm">
+              <Bot size={20} className="text-accent" />
             </div>
-            <div className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-400 border-2 border-blue-600 rounded-full" />
+            <div className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-status-ok border-2 border-bg-raised rounded-full" />
           </div>
-          <div>
-            <h3 className="text-base font-semibold text-white leading-tight">AETHER Support</h3>
-            <p className="text-xs text-blue-100/80">Typically replies instantly</p>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-text-primary leading-tight truncate">AETHER Copilot</h3>
+            <p className="text-[11px] text-text-muted truncate">Meteorological Forecast Analyst</p>
           </div>
         </div>
         <button
           onClick={() => setIsChatOpen(false)}
-          className="p-1.5 hover:bg-white/20 rounded-full transition-colors text-white/80 hover:text-white"
+          className="p-1.5 hover:bg-bg-canvas text-text-muted hover:text-text-primary rounded-lg transition-colors shrink-0"
+          title="Close chat"
+          aria-label="Close chat"
         >
-          <X size={20} />
+          <X size={18} />
         </button>
       </div>
 
       {/* Messages Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-5 bg-slate-50 min-h-[300px] max-h-[500px]">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-bg-canvas/90 min-h-0 text-text-primary">
         {messages.length === 0 && (
-          <div className="h-full flex flex-col items-center justify-center text-center space-y-3 mt-4">
-            <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mb-2">
-              <Bot size={32} className="text-blue-600" />
+          <div className="h-full flex flex-col items-center justify-center text-center space-y-3 px-2 py-6">
+            <div className="w-14 h-14 bg-accent/10 border border-accent/20 rounded-full flex items-center justify-center mb-1">
+              <Bot size={28} className="text-accent" />
             </div>
-            <h4 className="text-slate-800 font-medium">How can we help?</h4>
-            <p className="text-sm text-slate-500 max-w-[220px]">
-              Ask me to analyze regions, compare days, or explain forecast busts.
+            <h4 className="text-text-primary font-semibold text-sm">How can I assist your analysis?</h4>
+            <p className="text-xs text-text-muted max-w-[260px] leading-relaxed">
+              Ask me to analyze regional bust risks, explain Integrated Gradients drivers, or navigate between lead-time horizons.
             </p>
           </div>
         )}
@@ -235,37 +237,37 @@ export function ChatWidget() {
             }`}
           >
             {msg.role === 'model' && msg.toolCalls && msg.toolCalls.length > 0 && (
-              <div className="flex flex-col space-y-1 mb-1 ml-1">
+              <div className="flex flex-col space-y-1 mb-1.5 ml-1">
                 {msg.toolCalls.map((tc, idx) => (
-                  <div key={idx} className="flex items-center space-x-2 text-xs text-slate-500">
+                  <div key={idx} className="flex items-center space-x-2 text-[11px] text-text-muted font-mono">
                     {tc.status === 'running' ? (
-                      <Loader2 size={12} className="animate-spin text-blue-500" />
+                      <Loader2 size={11} className="animate-spin text-accent" />
                     ) : (
-                      <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <div className="w-1.5 h-1.5 rounded-full bg-status-ok" />
                     )}
-                    <span className="italic">Running {tc.name}...</span>
+                    <span className="italic">Executing {tc.name}...</span>
                   </div>
                 ))}
               </div>
             )}
             
-            <div className={`flex ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'} items-end space-x-2 space-x-reverse`}>
+            <div className={`flex ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'} items-end gap-2 max-w-full`}>
               {msg.role === 'model' && (
-                <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0 mb-1 ml-1">
-                   <Bot size={14} className="text-white" />
+                <div className="w-6 h-6 rounded-full bg-accent/20 border border-accent/40 flex items-center justify-center shrink-0 mb-1">
+                   <Bot size={13} className="text-accent" />
                 </div>
               )}
               <div
-                className={`max-w-[260px] p-3.5 shadow-sm ${
+                className={`max-w-[290px] p-3 rounded-lg text-xs leading-relaxed break-words overflow-hidden ${
                   msg.role === 'user'
-                    ? 'bg-blue-600 text-white rounded-2xl rounded-tr-sm'
-                    : 'bg-white text-slate-700 rounded-2xl rounded-tl-sm border border-slate-200/60'
+                    ? 'bg-accent text-white rounded-br-none shadow-sm'
+                    : 'bg-bg-raised text-text-primary rounded-bl-none border border-border shadow-sm'
                 }`}
               >
                 {msg.role === 'user' ? (
-                  <div className="text-sm whitespace-pre-wrap">{msg.content}</div>
+                  <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                 ) : (
-                  <div className="text-sm prose prose-slate prose-sm max-w-none">
+                  <div className="prose prose-invert prose-xs max-w-none overflow-x-auto break-words [&>p]:mb-2 [&>p:last-child]:mb-0 [&>ul]:pl-4 [&>ul]:list-disc [&>ol]:pl-4 [&>ol]:list-decimal [&>table]:border-collapse [&>table]:text-[11px] [&>table]:w-full [&_th]:border [&_th]:border-border [&_th]:p-1 [&_td]:border [&_td]:border-border [&_td]:p-1">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
                       {msg.content}
                     </ReactMarkdown>
@@ -276,67 +278,69 @@ export function ChatWidget() {
           </div>
         ))}
         {isTyping && (
-          <div className="flex items-start ml-1 mt-2">
-            <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center flex-shrink-0 mr-2">
-              <Bot size={14} className="text-white" />
+          <div className="flex items-start gap-2 ml-1 mt-2">
+            <div className="w-6 h-6 rounded-full bg-accent/20 border border-accent/40 flex items-center justify-center shrink-0">
+              <Bot size={13} className="text-accent" />
             </div>
-            <div className="bg-white p-3.5 rounded-2xl rounded-tl-sm border border-slate-200/60 shadow-sm flex items-center space-x-1.5">
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce" />
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }} />
-              <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }} />
+            <div className="bg-bg-raised px-3 py-2.5 rounded-lg border border-border shadow-sm flex items-center space-x-1.5">
+              <div className="w-1.5 h-1.5 bg-accent/80 rounded-full animate-bounce" />
+              <div className="w-1.5 h-1.5 bg-accent/80 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }} />
+              <div className="w-1.5 h-1.5 bg-accent/80 rounded-full animate-bounce" style={{ animationDelay: '0.4s' }} />
             </div>
           </div>
         )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Tool Chips (Quick Actions) */}
-      <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-col gap-2">
-        <p className="text-xs font-medium text-slate-400 uppercase tracking-wider mb-1">Suggested Questions</p>
-        <div className="flex flex-col gap-2">
+      {/* Suggested Questions */}
+      <div className="px-3.5 py-2.5 bg-bg-raised/70 border-t border-border flex flex-col gap-1.5 shrink-0">
+        <p className="text-[10px] font-semibold text-text-muted uppercase tracking-wider">Suggested Queries</p>
+        <div className="flex flex-col gap-1.5">
           <button
             onClick={() => setInput('Find the highest risk hotspot for Day 7')}
-            className="text-sm px-4 py-2.5 rounded-xl bg-white text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition-colors border border-slate-200 shadow-sm text-left font-medium flex items-center space-x-2"
+            className="text-xs px-3 py-1.5 rounded bg-bg-canvas hover:bg-bg-raised text-text-muted hover:text-text-primary transition-colors border border-border text-left font-medium flex items-center space-x-2 truncate"
           >
             <span>🔍</span>
-            <span>Find Day 7 Hotspots</span>
+            <span className="truncate">Find Day 7 Hotspots</span>
           </button>
           <button
             onClick={() => {
               if (viewState.latitude && viewState.longitude) {
-                setInput(`Why is it flagging a bust at ${viewState.latitude.toFixed(2)}N, ${viewState.longitude.toFixed(2)}E on Day ${leadTime}?`);
+                setInput(`Why is it flagging a bust at ${viewState.latitude.toFixed(2)}°N, ${viewState.longitude.toFixed(2)}°E on Day ${leadTime}?`);
               } else {
                 setInput(`Why is it flagging a bust here on Day ${leadTime}?`);
               }
             }}
-            className="text-sm px-4 py-2.5 rounded-xl bg-white text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition-colors border border-slate-200 shadow-sm text-left font-medium flex items-center space-x-2"
+            className="text-xs px-3 py-1.5 rounded bg-bg-canvas hover:bg-bg-raised text-text-muted hover:text-text-primary transition-colors border border-border text-left font-medium flex items-center space-x-2 truncate"
           >
             <span>🧠</span>
-            <span>Explain this region</span>
+            <span className="truncate">Explain selected location</span>
           </button>
         </div>
       </div>
 
       {/* Input Area */}
-      <div className="p-4 bg-white border-t border-slate-100">
-        <div className="flex items-end space-x-3">
+      <div className="p-3 bg-bg-panel border-t border-border shrink-0">
+        <div className="flex items-end gap-2">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Type your message..."
-            className="flex-1 bg-slate-50 border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl text-sm text-slate-800 resize-none py-3 px-4 outline-none transition-all"
+            placeholder="Ask AETHER meteorologist..."
+            className="flex-1 bg-bg-canvas border border-border focus:border-accent focus:ring-1 focus:ring-accent rounded-lg text-xs text-text-primary placeholder:text-text-muted/60 resize-none py-2 px-3 outline-none transition-all leading-relaxed"
             rows={1}
             style={{
-              height: Math.min(120, Math.max(44, input.split('\n').length * 20 + 24)) + 'px'
+              height: Math.min(100, Math.max(38, input.split('\n').length * 18 + 20)) + 'px'
             }}
           />
           <button
             onClick={handleSend}
             disabled={!input.trim() || isTyping}
-            className="p-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-100 disabled:text-slate-400 text-white rounded-xl shadow-sm transition-colors flex-shrink-0"
+            className="p-2.5 bg-accent hover:bg-accent/80 disabled:opacity-40 text-white rounded-lg shadow-sm transition-colors shrink-0"
+            title="Send Message"
+            aria-label="Send message"
           >
-            <Send size={18} />
+            <Send size={15} />
           </button>
         </div>
       </div>

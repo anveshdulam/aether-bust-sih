@@ -39,7 +39,7 @@ export const ExportPanel = () => {
   if (!runId) return null;
 
   return (
-    <div className="mt-8 flex flex-col gap-2">
+    <div className="pt-4 border-t border-border flex flex-col gap-2">
       <div className="flex justify-between items-center pb-2 border-b border-border mb-2">
         <span className="text-xs font-mono text-text-muted uppercase tracking-widest">Data Export</span>
         <span className="text-[10px] bg-accent/10 text-accent px-1.5 py-0.5 border border-accent/20 rounded">Day {leadTime}</span>

@@ -1,7 +1,7 @@
 import { ThreeColumnLayout } from './layout/ThreeColumnLayout';
 import { RiskMap } from './components/map/RiskMap';
 import { SectionLabel } from './components/ui';
-import { LeftPanel, ExportPanel } from './components/controls';
+import { LeftPanel } from './components/controls';
 import { AttributionPanel } from './components/xai';
 import { RegionTelemetry } from './components/telemetry/RegionTelemetry';
 import { ChatWidget } from './components/chat/ChatWidget';
@@ -55,16 +55,17 @@ export default function App() {
           <>
             <SectionLabel>Controls</SectionLabel>
             <LeftPanel />
-            <ExportPanel />
           </>
         }
         colB={renderColB()}
         colC={
-          <div id="xai-panel" className="flex flex-col h-full overflow-y-auto">
+          <div id="xai-panel" className="flex flex-col min-h-0">
             <SectionLabel>Telemetry</SectionLabel>
             <RegionTelemetry />
             <SectionLabel>Explainability (XAI)</SectionLabel>
-            <AttributionPanel />
+            <div className="p-4">
+              <AttributionPanel />
+            </div>
           </div>
         }
       />

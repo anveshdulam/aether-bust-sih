@@ -17,8 +17,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, c
           className={cn(
             "flex-1 py-1.5 px-3 text-sm rounded-md transition-colors font-medium flex flex-col items-center justify-center",
             value === opt.value 
-              ? "bg-panel text-ink border border-line-strong" 
-              : "text-ink-dim hover:text-ink hover:bg-panel border border-transparent"
+              ? "bg-bg-panel text-text-primary border border-border-strong shadow-sm" 
+              : "text-text-muted hover:text-text-primary hover:bg-bg-panel/50 border border-transparent"
           )}
         >
           <span>{opt.label}</span>

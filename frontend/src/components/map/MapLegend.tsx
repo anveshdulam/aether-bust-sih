@@ -39,13 +39,13 @@ export const MapLegend: React.FC = () => {
   }
 
   return (
-    <div className="absolute top-4 right-4 bg-panel border border-line p-3 w-64 pointer-events-auto z-10">
-      <div className="text-12 font-semibold text-ink mb-2 uppercase tracking-wide">{title}</div>
+    <div className="absolute top-4 right-4 bg-bg-panel/95 border border-border p-3 w-64 pointer-events-auto z-10 rounded shadow-popover backdrop-blur-sm">
+      <div className="text-xs font-semibold text-text-primary mb-2 uppercase tracking-wider">{title}</div>
       <div 
         className="h-3 w-full rounded-sm" 
         style={{ background: bgStyleStr }} 
       />
-      <div className="flex justify-between mt-1 text-10 text-ink-subtle font-mono">
+      <div className="flex justify-between mt-1.5 text-[10px] text-text-muted font-mono font-medium">
         {labels.map((lbl, idx) => (
           <span key={idx}>{lbl}</span>
         ))}

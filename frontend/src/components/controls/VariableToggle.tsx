@@ -7,7 +7,7 @@ export const VariableToggle = () => {
   const options: { id: VarCode; label: string; unit: string }[] = [
     { id: 't2m', label: '2m Temp', unit: 'K' },
     { id: 'tp', label: 'Precip', unit: 'mm' },
-    { id: 'z500', label: 'Geopotential', unit: 'gpm' },
+    { id: 'z500', label: 'Geo Hgt', unit: 'gpm' },
     { id: 'ws850', label: 'Wind Shear', unit: 'm/s' }
   ];
 
