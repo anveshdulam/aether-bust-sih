@@ -718,7 +718,7 @@ def _(
             finally:
                 grib_f.unlink(missing_ok=True)
 
-        with ThreadPoolExecutor(max_workers=5) as ex:
+        with ThreadPoolExecutor(max_workers=10) as ex:
             results = list(ex.map(_one_lead, range(T)))
 
         for lead_idx, stack in results:
@@ -765,7 +765,7 @@ def _(
             finally:
                 grib_f.unlink(missing_ok=True)
 
-        with ThreadPoolExecutor(max_workers=5) as ex:
+        with ThreadPoolExecutor(max_workers=10) as ex:
             results = list(ex.map(_one_lead, range(T)))
 
         valid_any = False
@@ -881,7 +881,7 @@ def _(
             truth_day = np.stack([t2m, tp_mm, z500, ws850], axis=0).astype(np.float32)
             np.save(out_f, truth_day)
 
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=8) as ex:
             for idx_d, _ in enumerate(ex.map(_fetch_one_day, missing_dates), start=1):
                 if idx_d % 10 == 0 or idx_d == len(missing_dates):
                     print(f"[ARCO-ERA5] Cached {idx_d}/{len(missing_dates)} unique valid days")
