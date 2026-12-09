@@ -1127,7 +1127,7 @@ def _(
                         _opt.zero_grad(set_to_none=True)
                         with torch.amp.autocast(device_type=_device.type, dtype=_amp_dtype, enabled=(_amp_dtype is not None)):
                             _out = _model(_x)
-                            _loss = _criterion(_out["bust"], _out["error"], _yb, _ye)
+                        _loss = _criterion(_out["bust"].float(), _out["error"].float(), _yb, _ye)
                         if _amp_dtype is torch.float16:
                             _scaler.scale(_loss).backward()
                             _scaler.unscale_(_opt)
@@ -1149,7 +1149,7 @@ def _(
                             _x, _yb, _ye = _x.to(_device), _yb.to(_device), _ye.to(_device)
                             with torch.amp.autocast(device_type=_device.type, dtype=_amp_dtype, enabled=(_amp_dtype is not None)):
                                 _out = _model(_x)
-                                _loss = _criterion(_out["bust"], _out["error"], _yb, _ye)
+                            _loss = _criterion(_out["bust"].float(), _out["error"].float(), _yb, _ye)
                             _va_loss += float(_loss.item())
                             _all_p.append(_out["bust"].float().cpu().numpy())
                             _all_y.append(_yb.float().cpu().numpy())
