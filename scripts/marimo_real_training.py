@@ -1096,10 +1096,10 @@ def _(
             _val_ds = _RealNpyDataset(_val_dirs)
 
             _train_loader = torch.utils.data.DataLoader(
-                _train_ds, batch_size=_bs, shuffle=True, num_workers=4, pin_memory=(_device.type == "cuda")
+                _train_ds, batch_size=_bs, shuffle=True, num_workers=0, pin_memory=(_device.type == "cuda")
             )
             _val_loader = torch.utils.data.DataLoader(
-                _val_ds, batch_size=_bs, shuffle=False, num_workers=2, pin_memory=(_device.type == "cuda")
+                _val_ds, batch_size=_bs, shuffle=False, num_workers=0, pin_memory=(_device.type == "cuda")
             )
 
             _model = BustNet().to(_device)
