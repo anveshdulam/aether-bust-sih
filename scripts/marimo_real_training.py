@@ -503,7 +503,7 @@ def _(
         return [
             (":TMP:2 m above ground:", "t2m"),
             (f":APCP:surface:0-{lead_day} day acc fcst:", "tp"),
-            (":APCP:surface:0-24 hour acc fcst:", "tp_alt"),
+            (f":APCP:surface:0-{lead_day * 24} hour acc fcst:", "tp"),
             (":HGT:500 mb:", "z500"),
             (":UGRD:850 mb:", "u850"),
             (":VGRD:850 mb:", "v850"),
@@ -777,23 +777,25 @@ def _(
         client = cdsapi.Client(quiet=True)
 
         # Every init date looks ahead T=10 days for ground-truth verification
-        needed_months = set()
+        needed_days_by_month = {}
         for d in dates:
             for lead in range(1, T + 1):
                 vd = d + datetime.timedelta(days=lead)
-                needed_months.add((vd.year, vd.month))
-                needed_months.add(((vd - datetime.timedelta(days=1)).year, (vd - datetime.timedelta(days=1)).month))
+                needed_days_by_month.setdefault((vd.year, vd.month), set()).add(f"{vd.day:02d}")
+                vd_prev = vd - datetime.timedelta(days=1)
+                needed_days_by_month.setdefault((vd_prev.year, vd_prev.month), set()).add(f"{vd_prev.day:02d}")
 
         era5_dir.mkdir(parents=True, exist_ok=True)
-        for yr, mo_num in sorted(needed_months):
+        for yr, mo_num in sorted(needed_days_by_month):
             mstr = f"{mo_num:02d}"
             sfc_f = era5_dir / f"era5_sfc_inst_{yr}_{mstr}.nc"
             tp_f = era5_dir / f"era5_tp_hourly_{yr}_{mstr}.nc"
             pl_f = era5_dir / f"era5_pl_inst_{yr}_{mstr}.nc"
             area = [PHI_MAX, LAMBDA_MIN, PHI_MIN, LAMBDA_MAX]
-            days_all = [f"{dd:02d}" for dd in range(1, 32)]
+            days_needed = sorted(needed_days_by_month[(yr, mo_num)])
 
             if not sfc_f.exists():
+                print(f"[ERA5] Requesting 2m temp {yr}-{mstr} ({len(days_needed)} days)...")
                 client.retrieve(
                     "reanalysis-era5-single-levels",
                     {
@@ -803,7 +805,7 @@ def _(
                         "variable": ["2m_temperature"],
                         "year": str(yr),
                         "month": mstr,
-                        "day": days_all,
+                        "day": days_needed,
                         "time": ["12:00"],
                         "area": area,
                     },
@@ -812,6 +814,7 @@ def _(
                 _unpack_if_archive(sfc_f)
 
             if not tp_f.exists():
+                print(f"[ERA5] Requesting hourly precip {yr}-{mstr} ({len(days_needed)} days)...")
                 client.retrieve(
                     "reanalysis-era5-single-levels",
                     {
@@ -821,7 +824,7 @@ def _(
                         "variable": ["total_precipitation"],
                         "year": str(yr),
                         "month": mstr,
-                        "day": days_all,
+                        "day": days_needed,
                         "time": [f"{hh:02d}:00" for hh in range(24)],
                         "area": area,
                     },
@@ -830,6 +833,7 @@ def _(
                 _unpack_if_archive(tp_f)
 
             if not pl_f.exists():
+                print(f"[ERA5] Requesting 500/850 hPa fields {yr}-{mstr} ({len(days_needed)} days)...")
                 client.retrieve(
                     "reanalysis-era5-pressure-levels",
                     {
@@ -840,7 +844,7 @@ def _(
                         "pressure_level": ["500", "850"],
                         "year": str(yr),
                         "month": mstr,
-                        "day": days_all,
+                        "day": days_needed,
                         "time": ["12:00"],
                         "area": area,
                     },
