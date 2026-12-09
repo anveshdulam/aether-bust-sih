@@ -776,19 +776,19 @@ def _(
         return spr_cube if valid_any else None
 
     def _open_arco_era5():
-        """Open Google Cloud public ARCO-ERA5 0.25deg hourly Zarr (zero queue, no credentials)."""
+        """Open Google Cloud public ARCO-ERA5 0.25deg hourly Zarr directly (no xarray zarr_format bug)."""
         gcs_url = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
         http_url = "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
-        try:
-            ds = xr.open_zarr(
-                gcs_url,
-                chunks=None,
-                consolidated=True,
-                storage_options={"token": "anon"},
-            )
-            return ds
-        except Exception:
-            return xr.open_zarr(http_url, chunks=None, consolidated=True)
+        for url, kw in [(gcs_url, {"token": "anon"}), (http_url, {})]:
+            try:
+                mapper = fsspec.get_mapper(url, **kw)
+                try:
+                    return zarr.open_consolidated(mapper)
+                except Exception:
+                    return zarr.open_group(mapper, mode="r")
+            except Exception:
+                continue
+        raise RuntimeError("Failed to open ARCO-ERA5 Zarr over GCS and HTTPS.")
 
     def _build_era5_daily_cache(all_dates, era5_cache_dir: Path, progress_cb=None):
         """
@@ -806,88 +806,85 @@ def _(
             return
 
         print(f"[ARCO-ERA5] Streaming {len(missing_dates)} unique valid days from Google Cloud (0s queue)...")
-        ds = _open_arco_era5()
-        try:
-            raw_times = ds["time"].values
-            valid_mask = ~np.isnat(raw_times)
-            valid_indices = np.flatnonzero(valid_mask)
-            valid_times = raw_times[valid_mask]
+        zg = _open_arco_era5()
+        raw_times = np.asarray(zg["time"][:], dtype=np.int64)
+        # Filter valid hourly timestamps (hours since 1900-01-01, 1940..2030)
+        valid_mask = (raw_times >= 350000) & (raw_times <= 1300000)
+        valid_indices = np.flatnonzero(valid_mask)
+        valid_hours = raw_times[valid_mask]
 
-            lats_full = ds["latitude"].values
-            lons_full = ds["longitude"].values
-            lat_idx = np.flatnonzero((lats_full >= 5.5) & (lats_full <= 38.0))
-            lon_norm = np.where(lons_full > 180.0, lons_full - 360.0, lons_full)
-            lon_idx = np.flatnonzero((lon_norm >= 67.5) & (lon_norm <= 100.5))
+        lats_full = np.asarray(zg["latitude"][:], dtype=np.float64)
+        lons_full = np.asarray(zg["longitude"][:], dtype=np.float64)
+        lat_idx = np.flatnonzero((lats_full >= 5.5) & (lats_full <= 38.0))
+        lon_norm = np.where(lons_full > 180.0, lons_full - 360.0, lons_full)
+        lon_idx = np.flatnonzero((lon_norm >= 67.5) & (lon_norm <= 100.5))
 
-            lats_sub = lats_full[lat_idx]
-            lons_sub = lons_full[lon_idx]
+        lat_slice = slice(int(lat_idx.min()), int(lat_idx.max()) + 1)
+        lon_slice = slice(int(lon_idx.min()), int(lon_idx.max()) + 1)
+        lats_sub = lats_full[lat_slice]
+        lons_sub = lons_full[lon_slice]
 
-            levels = ds["level"].values
-            lvl_500 = int(np.flatnonzero(levels == 500)[0])
-            lvl_850 = int(np.flatnonzero(levels == 850)[0])
+        levels = np.asarray(zg["level"][:], dtype=np.int64)
+        lvl_500 = int(np.flatnonzero(levels == 500)[0])
+        lvl_850 = int(np.flatnonzero(levels == 850)[0])
 
-            def _t_idx(dt_obj):
-                target = np.datetime64(dt_obj.strftime("%Y-%m-%dT%H:00:00"))
-                pos = int(np.searchsorted(valid_times, target))
-                if pos >= len(valid_times) or valid_times[pos] != target:
-                    raise KeyError(f"Timestamp {target} not found in ARCO-ERA5")
-                return int(valid_indices[pos])
+        _epoch_1900 = datetime.datetime(1900, 1, 1, 0, 0)
 
-            _tls = threading.local()
+        def _t_idx(dt_obj):
+            target_hr = int((dt_obj - _epoch_1900).total_seconds() // 3600)
+            pos = int(np.searchsorted(valid_hours, target_hr))
+            if pos >= len(valid_hours) or valid_hours[pos] != target_hr:
+                raise KeyError(f"Timestamp {dt_obj.isoformat()} ({target_hr}h) not found in ARCO-ERA5")
+            return int(valid_indices[pos])
 
-            def _worker_ds():
-                if not hasattr(_tls, "ds"):
-                    _tls.ds = _open_arco_era5()
-                return _tls.ds
+        _tls = threading.local()
 
-            def _fetch_one_day(vd):
-                out_f = era5_cache_dir / f"era5_{vd.strftime('%Y%m%d')}.npy"
-                if out_f.exists():
-                    return
-                wds = _worker_ds()
-                dt_12z = datetime.datetime(vd.year, vd.month, vd.day, 12, 0)
-                ti_12z = _t_idx(dt_12z)
-                ti_start = _t_idx(dt_12z - datetime.timedelta(hours=23))
+        def _worker_zg():
+            if not hasattr(_tls, "zg"):
+                _tls.zg = _open_arco_era5()
+            return _tls.zg
 
-                # Surface instantaneous 2m_temperature at 12Z
-                t2m_raw = wds["2m_temperature"].isel(time=ti_12z, latitude=lat_idx, longitude=lon_idx).values
-                t2m = _interp_to_india_south_up(t2m_raw, lats_sub, lons_sub)
+        def _fetch_one_day(vd):
+            out_f = era5_cache_dir / f"era5_{vd.strftime('%Y%m%d')}.npy"
+            if out_f.exists():
+                return
+            wzg = _worker_zg()
+            dt_12z = datetime.datetime(vd.year, vd.month, vd.day, 12, 0)
+            ti_12z = _t_idx(dt_12z)
+            ti_start = _t_idx(dt_12z - datetime.timedelta(hours=23))
 
-                # 24h accumulated total_precipitation ending at 12Z (m -> mm)
-                tp_slice = slice(ti_start, ti_12z + 1) if (ti_12z - ti_start == 23) else [
-                    _t_idx(dt_12z - datetime.timedelta(hours=h_back)) for h_back in range(24)
-                ]
-                tp_24_raw = wds["total_precipitation"].isel(
-                    time=tp_slice, latitude=lat_idx, longitude=lon_idx
-                ).values
-                tp_sum = np.maximum(np.nansum(tp_24_raw, axis=0) * 1000.0, 0.0)
-                tp_mm = _interp_to_india_south_up(tp_sum, lats_sub, lons_sub)
+            t2m_raw = wzg["2m_temperature"][ti_12z, lat_slice, lon_slice]
+            t2m = _interp_to_india_south_up(t2m_raw, lats_sub, lons_sub)
 
-                # Pressure levels (z500 -> gpm, u850, v850 -> ws850)
-                z500_raw = wds["geopotential"].isel(
-                    time=ti_12z, level=lvl_500, latitude=lat_idx, longitude=lon_idx
-                ).values / 9.80665
-                u850_raw = wds["u_component_of_wind"].isel(
-                    time=ti_12z, level=lvl_850, latitude=lat_idx, longitude=lon_idx
-                ).values
-                v850_raw = wds["v_component_of_wind"].isel(
-                    time=ti_12z, level=lvl_850, latitude=lat_idx, longitude=lon_idx
-                ).values
+            if ti_12z - ti_start == 23:
+                tp_24_raw = wzg["total_precipitation"][ti_start : ti_12z + 1, lat_slice, lon_slice]
+            else:
+                tp_24_raw = np.stack(
+                    [
+                        wzg["total_precipitation"][_t_idx(dt_12z - datetime.timedelta(hours=hb)), lat_slice, lon_slice]
+                        for hb in range(24)
+                    ],
+                    axis=0,
+                )
+            tp_sum = np.maximum(np.nansum(tp_24_raw, axis=0) * 1000.0, 0.0)
+            tp_mm = _interp_to_india_south_up(tp_sum, lats_sub, lons_sub)
 
-                z500 = _interp_to_india_south_up(z500_raw, lats_sub, lons_sub)
-                u850 = _interp_to_india_south_up(u850_raw, lats_sub, lons_sub)
-                v850 = _interp_to_india_south_up(v850_raw, lats_sub, lons_sub)
-                ws850 = np.sqrt(u850**2 + v850**2)
+            z500_raw = np.asarray(wzg["geopotential"][ti_12z, lvl_500, lat_slice, lon_slice], dtype=np.float32) / 9.80665
+            u850_raw = np.asarray(wzg["u_component_of_wind"][ti_12z, lvl_850, lat_slice, lon_slice], dtype=np.float32)
+            v850_raw = np.asarray(wzg["v_component_of_wind"][ti_12z, lvl_850, lat_slice, lon_slice], dtype=np.float32)
 
-                truth_day = np.stack([t2m, tp_mm, z500, ws850], axis=0).astype(np.float32)
-                np.save(out_f, truth_day)
+            z500 = _interp_to_india_south_up(z500_raw, lats_sub, lons_sub)
+            u850 = _interp_to_india_south_up(u850_raw, lats_sub, lons_sub)
+            v850 = _interp_to_india_south_up(v850_raw, lats_sub, lons_sub)
+            ws850 = np.sqrt(u850**2 + v850**2)
 
-            with ThreadPoolExecutor(max_workers=4) as ex:
-                for idx_d, _ in enumerate(ex.map(_fetch_one_day, missing_dates), start=1):
-                    if idx_d % 10 == 0 or idx_d == len(missing_dates):
-                        print(f"[ARCO-ERA5] Cached {idx_d}/{len(missing_dates)} unique valid days")
-        finally:
-            ds.close()
+            truth_day = np.stack([t2m, tp_mm, z500, ws850], axis=0).astype(np.float32)
+            np.save(out_f, truth_day)
+
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for idx_d, _ in enumerate(ex.map(_fetch_one_day, missing_dates), start=1):
+                if idx_d % 10 == 0 or idx_d == len(missing_dates):
+                    print(f"[ARCO-ERA5] Cached {idx_d}/{len(missing_dates)} unique valid days")
 
     def _extract_era5_truth(init_date, era5_cache_dir: Path) -> np.ndarray:
         """Assemble cached [10, 4, 128, 128] ERA5 ground truth for forecast cycle."""
