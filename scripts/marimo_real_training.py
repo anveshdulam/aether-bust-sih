@@ -1288,28 +1288,28 @@ def _(
             _vp, _vyb, _, _vspr, _ = _run_split(_val_dirs)
             _tp, _tyb, _tye, _tspr, _tdates = _run_split(_test_dirs)
 
-            # 1. Fit per-variable Temperature Scaling on 2022 Validation Set
-            _temps = {}
-            for _vi, _vname in enumerate(VAR_CODES):
-                _p_v = np.clip(_vp[:, :, _vi].ravel(), 1e-6, 1.0 - 1e-6)
-                _y_v = _vyb[:, :, _vi].ravel()
-                _logits_v = np.log(_p_v / (1.0 - _p_v))
-                # Grid search temperature T in [0.4, 3.5] minimizing Brier Score
-                _best_t, _best_bs = 1.0, float("inf")
-                for _cand_t in np.linspace(0.4, 3.5, 63):
-                    _cal_p = 1.0 / (1.0 + np.exp(-_logits_v / _cand_t))
-                    _bs = float(np.mean((_cal_p - _y_v) ** 2))
-                    if _bs < _best_bs:
-                        _best_bs = _bs
-                        _best_t = float(_cand_t)
-                _temps[_vname] = round(_best_t, 4)
-
-            # Apply calibrated temperatures to 2023 test logits
+            # 1. Per-variable Platt Scaling (a * logit + b) fit on 2022 Val
+            # Compensates for focal loss alpha=0.75 positive-class logit shift
+            _platt_params = {}
             _tp_cal = np.empty_like(_tp)
             for _vi, _vname in enumerate(VAR_CODES):
+                _p_v = np.clip(_vp[:, :, _vi].ravel(), 1e-6, 1.0 - 1e-6).astype(np.float32)
+                _y_v = _vyb[:, :, _vi].ravel().astype(np.int32)
+                _logits_v = np.log(_p_v / (1.0 - _p_v)).reshape(-1, 1)
+
+                _cal_lr = LogisticRegression(C=10.0, max_iter=200)
+                if 0 < _y_v.sum() < _y_v.size:
+                    # Stride by 8 for fast fit over millions of pixels (~1M samples)
+                    _cal_lr.fit(_logits_v[::8], _y_v[::8])
+                    _a = float(_cal_lr.coef_[0][0])
+                    _b = float(_cal_lr.intercept_[0])
+                else:
+                    _a, _b = 1.0, 0.0
+                _platt_params[_vname] = {"a": round(_a, 4), "b": round(_b, 4)}
+
                 _p_t = np.clip(_tp[:, :, _vi], 1e-6, 1.0 - 1e-6)
                 _lg = np.log(_p_t / (1.0 - _p_t))
-                _tp_cal[:, :, _vi] = 1.0 / (1.0 + np.exp(-_lg / _temps[_vname]))
+                _tp_cal[:, :, _vi] = 1.0 / (1.0 + np.exp(-(_a * _lg + _b)))
 
             # 2. Compute Baselines on Held-Out 2023
             # (a) Climatology: constant base rate from training corpus
@@ -1421,31 +1421,42 @@ def _(
                     )
 
             eval_report = {
-                "temperatures": _temps,
+                "platt_params": _platt_params,
                 "test_cycles": len(_test_dirs),
                 "gefs_covered_test_cycles": len(_test_has_gefs),
                 "benchmark_table": _summary_rows,
                 "reliability_bins": _rel_bins,
                 "case_studies_2023": _case_rows,
             }
-            (_weights_dir / "calibration.json").write_text(json.dumps({"temperatures": _temps}, indent=2), encoding="utf-8")
+            (_weights_dir / "calibration.json").write_text(json.dumps({"platt_params": _platt_params}, indent=2), encoding="utf-8")
             (_weights_dir / "eval_2023_report.json").write_text(json.dumps(eval_report, indent=2), encoding="utf-8")
+
+            _dl_row = mo.hstack(
+                [
+                    mo.download(data=lambda: _ckpt_path.read_bytes(), filename="bustnet_real_best.pt", label="Download bustnet_real_best.pt (53 MB)"),
+                    mo.download(data=lambda: (_weights_dir / "calibration.json").read_bytes(), filename="calibration.json", label="Download calibration.json"),
+                    mo.download(data=lambda: (_weights_dir / "eval_2023_report.json").read_bytes(), filename="eval_2023_report.json", label="Download eval_2023_report.json"),
+                ],
+                justify="start",
+                gap=1,
+            )
 
             _eval_view = mo.vstack(
                 [
                     mo.md(
                         f"""
                         ### Held-Out 2023 Benchmark Complete (`{len(_test_dirs)}` test cycles, `{len(_test_has_gefs)}` with GEFS spread)
-                        - **Fitted 2022 Temperatures:** `{_temps}`
+                        - **Fitted 2022 Platt Calibration (`a * logit + b`):** `{_platt_params}`
                         - **Artifacts Saved:** `{_weights_dir / 'calibration.json'}` and `{_weights_dir / 'eval_2023_report.json'}`
                         """
                     ),
+                    _dl_row,
                     mo.md("#### 1. Model vs Baselines (PR-AUC, Brier Score, Brier Skill Score)"),
-                    mo.ui.table(_summary_rows),
+                    mo.ui.table(_summary_rows, page_size=25),
                     mo.md("#### 2. Calibration Reliability Bins (Calibrated BustNet on Held-Out 2023)"),
-                    mo.ui.table(_rel_bins),
+                    mo.ui.table(_rel_bins, page_size=15),
                     mo.md("#### 3. 2023 Indian Case Studies (Biparjoy, Mocha, Michaung, Monsoon)"),
-                    mo.ui.table(_case_rows) if _case_rows else mo.md("*No matching case study dates in active test split.*"),
+                    mo.ui.table(_case_rows, page_size=10) if _case_rows else mo.md("*No matching case study dates in active test split.*"),
                 ]
             )
     else:
