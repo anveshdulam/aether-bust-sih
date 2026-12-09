@@ -16,6 +16,7 @@ def _():
     import zipfile
     import tarfile
     import subprocess
+    import threading
     from pathlib import Path
     from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +33,7 @@ def _():
         subprocess,
         sys,
         tarfile,
+        threading,
         time,
         zipfile,
     )
@@ -52,6 +54,10 @@ def _(mo, shutil, subprocess, sys):
         ("scipy", "scipy"),
         ("sklearn", "scikit-learn"),
         ("requests", "requests"),
+        ("zarr", "zarr>=2.16,<3"),
+        ("fsspec", "fsspec"),
+        ("aiohttp", "aiohttp"),
+        ("gcsfs", "gcsfs"),
     ]
     _missing = []
     for _mod, _pkg in _required:
@@ -63,12 +69,14 @@ def _(mo, shutil, subprocess, sys):
     if _missing:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *_missing])
 
+    import fsspec
     import numpy as np
     import requests
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
     import xarray as xr
+    import zarr
     from scipy.interpolate import RegularGridInterpolator
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
@@ -99,12 +107,14 @@ def _(mo, shutil, subprocess, sys):
         RegularGridInterpolator,
         average_precision_score,
         brier_score_loss,
+        fsspec,
         nn,
         np,
         requests,
         roc_auc_score,
         torch,
         xr,
+        zarr,
     )
 
 
@@ -494,6 +504,7 @@ def _(
     os,
     requests,
     tarfile,
+    threading,
     xr,
     zipfile,
 ):
@@ -764,179 +775,139 @@ def _(
                 valid_any = True
         return spr_cube if valid_any else None
 
-    def ensure_era5_for_dates(dates, era5_dir: Path, cds_key: str):
-        """Download minimal monthly ERA5 NetCDFs covering `dates` (instant 12Z + 24h precip)."""
-        import cdsapi
-
-        if cds_key.strip():
-            rc_path = Path.home() / ".cdsapirc"
-            rc_path.write_text(
-                f"url: https://cds.climate.copernicus.eu/api\nkey: {cds_key.strip()}\n",
-                encoding="utf-8",
+    def _open_arco_era5():
+        """Open Google Cloud public ARCO-ERA5 0.25deg hourly Zarr (zero queue, no credentials)."""
+        gcs_url = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
+        http_url = "https://storage.googleapis.com/gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
+        try:
+            ds = xr.open_zarr(
+                gcs_url,
+                chunks=None,
+                consolidated=True,
+                storage_options={"token": "anon"},
             )
-        client = cdsapi.Client(quiet=True)
+            return ds
+        except Exception:
+            return xr.open_zarr(http_url, chunks=None, consolidated=True)
 
-        # Every init date looks ahead T=10 days for ground-truth verification
-        needed_days_by_month = {}
-        for d in dates:
-            for lead in range(1, T + 1):
-                vd = d + datetime.timedelta(days=lead)
-                needed_days_by_month.setdefault((vd.year, vd.month), set()).add(f"{vd.day:02d}")
-                vd_prev = vd - datetime.timedelta(days=1)
-                needed_days_by_month.setdefault((vd_prev.year, vd_prev.month), set()).add(f"{vd_prev.day:02d}")
+    def _build_era5_daily_cache(all_dates, era5_cache_dir: Path, progress_cb=None):
+        """
+        Fetch each unique valid calendar date once from ARCO-ERA5 and save India [4, 128, 128]
+        (t2m [K], tp_24h [mm], z500 [gpm], ws850 [m/s]) to disk cache.
+        """
+        era5_cache_dir.mkdir(parents=True, exist_ok=True)
+        unique_valid_dates = sorted(
+            {d + datetime.timedelta(days=lead) for d in all_dates for lead in range(1, T + 1)}
+        )
+        missing_dates = [
+            vd for vd in unique_valid_dates if not (era5_cache_dir / f"era5_{vd.strftime('%Y%m%d')}.npy").exists()
+        ]
+        if not missing_dates:
+            return
 
-        era5_dir.mkdir(parents=True, exist_ok=True)
-        for yr, mo_num in sorted(needed_days_by_month):
-            mstr = f"{mo_num:02d}"
-            sfc_f = era5_dir / f"era5_sfc_inst_{yr}_{mstr}.nc"
-            tp_f = era5_dir / f"era5_tp_hourly_{yr}_{mstr}.nc"
-            pl_f = era5_dir / f"era5_pl_inst_{yr}_{mstr}.nc"
-            area = [PHI_MAX, LAMBDA_MIN, PHI_MIN, LAMBDA_MAX]
-            days_needed = sorted(needed_days_by_month[(yr, mo_num)])
+        print(f"[ARCO-ERA5] Streaming {len(missing_dates)} unique valid days from Google Cloud (0s queue)...")
+        ds = _open_arco_era5()
+        try:
+            raw_times = ds["time"].values
+            valid_mask = ~np.isnat(raw_times)
+            valid_indices = np.flatnonzero(valid_mask)
+            valid_times = raw_times[valid_mask]
 
-            if not sfc_f.exists():
-                print(f"[ERA5] Requesting 2m temp {yr}-{mstr} ({len(days_needed)} days)...")
-                client.retrieve(
-                    "reanalysis-era5-single-levels",
-                    {
-                        "product_type": "reanalysis",
-                        "data_format": "netcdf",
-                        "download_format": "uncompressed",
-                        "variable": ["2m_temperature"],
-                        "year": str(yr),
-                        "month": mstr,
-                        "day": days_needed,
-                        "time": ["12:00"],
-                        "area": area,
-                    },
-                    str(sfc_f),
-                )
-                _unpack_if_archive(sfc_f)
+            lats_full = ds["latitude"].values
+            lons_full = ds["longitude"].values
+            lat_idx = np.flatnonzero((lats_full >= 5.5) & (lats_full <= 38.0))
+            lon_norm = np.where(lons_full > 180.0, lons_full - 360.0, lons_full)
+            lon_idx = np.flatnonzero((lon_norm >= 67.5) & (lon_norm <= 100.5))
 
-            if not tp_f.exists():
-                print(f"[ERA5] Requesting hourly precip {yr}-{mstr} ({len(days_needed)} days)...")
-                client.retrieve(
-                    "reanalysis-era5-single-levels",
-                    {
-                        "product_type": "reanalysis",
-                        "data_format": "netcdf",
-                        "download_format": "uncompressed",
-                        "variable": ["total_precipitation"],
-                        "year": str(yr),
-                        "month": mstr,
-                        "day": days_needed,
-                        "time": [f"{hh:02d}:00" for hh in range(24)],
-                        "area": area,
-                    },
-                    str(tp_f),
-                )
-                _unpack_if_archive(tp_f)
+            lats_sub = lats_full[lat_idx]
+            lons_sub = lons_full[lon_idx]
 
-            if not pl_f.exists():
-                print(f"[ERA5] Requesting 500/850 hPa fields {yr}-{mstr} ({len(days_needed)} days)...")
-                client.retrieve(
-                    "reanalysis-era5-pressure-levels",
-                    {
-                        "product_type": "reanalysis",
-                        "data_format": "netcdf",
-                        "download_format": "uncompressed",
-                        "variable": ["geopotential", "u_component_of_wind", "v_component_of_wind"],
-                        "pressure_level": ["500", "850"],
-                        "year": str(yr),
-                        "month": mstr,
-                        "day": days_needed,
-                        "time": ["12:00"],
-                        "area": area,
-                    },
-                    str(pl_f),
-                )
-                _unpack_if_archive(pl_f)
+            levels = ds["level"].values
+            lvl_500 = int(np.flatnonzero(levels == 500)[0])
+            lvl_850 = int(np.flatnonzero(levels == 850)[0])
 
-    def _extract_era5_truth(init_date, era5_cache: dict) -> np.ndarray:
-        """Build ERA5 truth tensor [10, 4, 128, 128] in exact physical units (K, mm/24h, gpm, m/s)."""
-        Y_truth = np.zeros((T, V, H, W), dtype=np.float32)
+            def _t_idx(dt_obj):
+                target = np.datetime64(dt_obj.strftime("%Y-%m-%dT%H:00:00"))
+                pos = int(np.searchsorted(valid_times, target))
+                if pos >= len(valid_times) or valid_times[pos] != target:
+                    raise KeyError(f"Timestamp {target} not found in ARCO-ERA5")
+                return int(valid_indices[pos])
 
-        def _get_ds(kind, yr, mo_num):
-            k = (kind, yr, mo_num)
-            if k not in era5_cache:
-                raise FileNotFoundError(f"Missing cached ERA5 {k}")
-            return era5_cache[k]
+            _tls = threading.local()
 
+            def _worker_ds():
+                if not hasattr(_tls, "ds"):
+                    _tls.ds = _open_arco_era5()
+                return _tls.ds
+
+            def _fetch_one_day(vd):
+                out_f = era5_cache_dir / f"era5_{vd.strftime('%Y%m%d')}.npy"
+                if out_f.exists():
+                    return
+                wds = _worker_ds()
+                dt_12z = datetime.datetime(vd.year, vd.month, vd.day, 12, 0)
+                ti_12z = _t_idx(dt_12z)
+                ti_start = _t_idx(dt_12z - datetime.timedelta(hours=23))
+
+                # Surface instantaneous 2m_temperature at 12Z
+                t2m_raw = wds["2m_temperature"].isel(time=ti_12z, latitude=lat_idx, longitude=lon_idx).values
+                t2m = _interp_to_india_south_up(t2m_raw, lats_sub, lons_sub)
+
+                # 24h accumulated total_precipitation ending at 12Z (m -> mm)
+                tp_slice = slice(ti_start, ti_12z + 1) if (ti_12z - ti_start == 23) else [
+                    _t_idx(dt_12z - datetime.timedelta(hours=h_back)) for h_back in range(24)
+                ]
+                tp_24_raw = wds["total_precipitation"].isel(
+                    time=tp_slice, latitude=lat_idx, longitude=lon_idx
+                ).values
+                tp_sum = np.maximum(np.nansum(tp_24_raw, axis=0) * 1000.0, 0.0)
+                tp_mm = _interp_to_india_south_up(tp_sum, lats_sub, lons_sub)
+
+                # Pressure levels (z500 -> gpm, u850, v850 -> ws850)
+                z500_raw = wds["geopotential"].isel(
+                    time=ti_12z, level=lvl_500, latitude=lat_idx, longitude=lon_idx
+                ).values / 9.80665
+                u850_raw = wds["u_component_of_wind"].isel(
+                    time=ti_12z, level=lvl_850, latitude=lat_idx, longitude=lon_idx
+                ).values
+                v850_raw = wds["v_component_of_wind"].isel(
+                    time=ti_12z, level=lvl_850, latitude=lat_idx, longitude=lon_idx
+                ).values
+
+                z500 = _interp_to_india_south_up(z500_raw, lats_sub, lons_sub)
+                u850 = _interp_to_india_south_up(u850_raw, lats_sub, lons_sub)
+                v850 = _interp_to_india_south_up(v850_raw, lats_sub, lons_sub)
+                ws850 = np.sqrt(u850**2 + v850**2)
+
+                truth_day = np.stack([t2m, tp_mm, z500, ws850], axis=0).astype(np.float32)
+                np.save(out_f, truth_day)
+
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                for idx_d, _ in enumerate(ex.map(_fetch_one_day, missing_dates), start=1):
+                    if idx_d % 10 == 0 or idx_d == len(missing_dates):
+                        print(f"[ARCO-ERA5] Cached {idx_d}/{len(missing_dates)} unique valid days")
+        finally:
+            ds.close()
+
+    def _extract_era5_truth(init_date, era5_cache_dir: Path) -> np.ndarray:
+        """Assemble cached [10, 4, 128, 128] ERA5 ground truth for forecast cycle."""
+        days = []
         for lead_idx in range(T):
             vdate = init_date + datetime.timedelta(days=lead_idx + 1)
-            t_str = vdate.strftime("%Y-%m-%dT12:00:00")
-
-            ds_sfc = _get_ds("sfc", vdate.year, vdate.month)
-            ds_pl = _get_ds("pl", vdate.year, vdate.month)
-            tc_s = _find_coord(ds_sfc, ("valid_time", "time"))
-            lat_s = _find_coord(ds_sfc, ("latitude", "lat"))
-            lon_s = _find_coord(ds_sfc, ("longitude", "lon"))
-
-            da_t2m = ds_sfc["t2m"].sel({tc_s: t_str}, method="nearest")
-            if "expver" in da_t2m.dims:
-                da_t2m = da_t2m.mean(dim="expver", skipna=True)
-            t2m = _interp_to_india_south_up(da_t2m.values, ds_sfc[lat_s].values, ds_sfc[lon_s].values)
-
-            # Sum 24 hourly ERA5 accumulations ending at 12:00 UTC on valid date (m -> mm via *1000)
-            t_end = datetime.datetime(vdate.year, vdate.month, vdate.day, 12, 0)
-            t_start = t_end - datetime.timedelta(hours=23)
-            tp_sum_raw = None
-            for yr_m, mo_m in sorted({(t_start.year, t_start.month), (t_end.year, t_end.month)}):
-                ds_tp = _get_ds("tp", yr_m, mo_m)
-                tc_tp = _find_coord(ds_tp, ("valid_time", "time"))
-                lat_tp = _find_coord(ds_tp, ("latitude", "lat"))
-                lon_tp = _find_coord(ds_tp, ("longitude", "lon"))
-                da_sub = ds_tp["tp"].sel(
-                    {tc_tp: slice(t_start.strftime("%Y-%m-%dT%H:%M:%S"), t_end.strftime("%Y-%m-%dT%H:%M:%S"))}
-                )
-                if da_sub[tc_tp].size == 0:
-                    continue
-                if "expver" in da_sub.dims:
-                    da_sub = da_sub.mean(dim="expver", skipna=True)
-                part_sum = np.maximum(da_sub.sum(dim=tc_tp).values * 1000.0, 0.0)
-                part_grid = _interp_to_india_south_up(part_sum, ds_tp[lat_tp].values, ds_tp[lon_tp].values)
-                tp_sum_raw = part_grid if tp_sum_raw is None else (tp_sum_raw + part_grid)
-            if tp_sum_raw is None:
-                tp_sum_raw = np.zeros((H, W), dtype=np.float32)
-
-            tc_p = _find_coord(ds_pl, ("valid_time", "time"))
-            lc_p = _find_coord(ds_pl, ("pressure_level", "level", "isobaricInhPa"))
-            lat_p = _find_coord(ds_pl, ("latitude", "lat"))
-            lon_p = _find_coord(ds_pl, ("longitude", "lon"))
-
-            def _pl_2d(var, lvl):
-                da = ds_pl[var].sel({tc_p: t_str, lc_p: lvl}, method="nearest")
-                if "expver" in da.dims:
-                    da = da.mean(dim="expver", skipna=True)
-                return _interp_to_india_south_up(da.values, ds_pl[lat_p].values, ds_pl[lon_p].values)
-
-            # ERA5 geopotential z is m^2/s^2 -> convert to gpm by / 9.80665
-            z500 = _pl_2d("z", 500) / 9.80665
-            u850 = _pl_2d("u", 850)
-            v850 = _pl_2d("v", 850)
-            ws850 = np.sqrt(u850**2 + v850**2)
-
-            Y_truth[lead_idx] = np.stack([t2m, tp_sum_raw, z500, ws850], axis=0).astype(np.float32)
-
-        return Y_truth
+            f = era5_cache_dir / f"era5_{vdate.strftime('%Y%m%d')}.npy"
+            days.append(np.load(f).astype(np.float32))
+        return np.stack(days, axis=0)
 
     def stage_real_corpus(split_cal: dict, work_dir: Path, cds_key: str, progress_cb=None) -> dict:
-        """Downloads & builds real GFS + GEFS + ERA5 cycle tensors on disk, cleaning raw GRIBs."""
-        era5_dir = work_dir / "raw_era5"
+        """Downloads & builds real GFS + GEFS + ARCO-ERA5 cycle tensors on disk."""
+        del cds_key  # Zero-queue ARCO-ERA5 requires no Copernicus key
+        era5_cache_dir = work_dir / "era5_daily_cache"
         tmp_dir = work_dir / "tmp_grib"
         proc_dir = work_dir / "processed_corpus"
         proc_dir.mkdir(parents=True, exist_ok=True)
 
         all_dates = split_cal["train"] + split_cal["val"] + split_cal["test"]
-        ensure_era5_for_dates(all_dates, era5_dir, cds_key)
-
-        era5_cache = {}
-        for nc_file in era5_dir.glob("*.nc"):
-            parts = nc_file.stem.split("_")
-            # era5_sfc_inst_2023_05 / era5_tp_hourly_2023_05 / era5_pl_inst_2023_05
-            kind = parts[1]
-            yr, mo_num = int(parts[-2]), int(parts[-1])
-            era5_cache[(kind, yr, mo_num)] = xr.open_dataset(nc_file, engine="h5netcdf")
+        _build_era5_daily_cache(all_dates, era5_cache_dir)
 
         manifest = {"splits": {"train": [], "val": [], "test": []}, "failed": [], "base_rates": {}}
         tau_vec = np.array([TAU[v] for v in VAR_CODES], dtype=np.float32).reshape(1, V, 1, 1)
@@ -946,65 +917,58 @@ def _(
         pos_counts = np.zeros(V, dtype=np.float64)
         tot_counts = 0
 
-        try:
-            for split_name in ("train", "val", "test"):
-                split_dir = proc_dir / split_name
-                split_dir.mkdir(parents=True, exist_ok=True)
-                for init_d in split_cal[split_name]:
-                    dstr = init_d.strftime("%Y%m%d")
-                    cdir = split_dir / f"real_{dstr}"
-                    x_f = cdir / "X.npy"
-                    yb_f = cdir / "Yb_true.npy"
-                    ye_f = cdir / "Ye_true.npy"
-                    spr_f = cdir / "gefs_spread.npy"
+        for split_name in ("train", "val", "test"):
+            split_dir = proc_dir / split_name
+            split_dir.mkdir(parents=True, exist_ok=True)
+            for init_d in split_cal[split_name]:
+                dstr = init_d.strftime("%Y%m%d")
+                cdir = split_dir / f"real_{dstr}"
+                x_f = cdir / "X.npy"
+                yb_f = cdir / "Yb_true.npy"
+                ye_f = cdir / "Ye_true.npy"
+                spr_f = cdir / "gefs_spread.npy"
 
-                    if x_f.exists() and yb_f.exists() and ye_f.exists():
-                        yb_loaded = np.load(yb_f)
-                        pos_counts += yb_loaded.sum(axis=(0, 2, 3))
-                        tot_counts += yb_loaded.shape[0] * yb_loaded.shape[2] * yb_loaded.shape[3]
-                        manifest["splits"][split_name].append(str(cdir))
-                        done += 1
-                        if progress_cb:
-                            progress_cb(done, total, f"{split_name}/{dstr} (cached)")
-                        continue
-
-                    try:
-                        X_phys = _fetch_gfs_cycle(init_d, tmp_dir)
-                        if X_phys is None:
-                            manifest["failed"].append(f"{dstr}: GFS missing")
-                            done += 1
-                            continue
-                        Y_truth = _extract_era5_truth(init_d, era5_cache)
-                        # Target forecasts in X_phys are channels [t2m=0, tp=1, z500=2, ws850=5]
-                        F_targets = X_phys[:, [0, 1, 2, 5], :, :]
-                        Ye = np.abs(F_targets - Y_truth).astype(np.float32)
-                        Yb = (Ye > tau_vec).astype(np.float32)
-
-                        cdir.mkdir(parents=True, exist_ok=True)
-                        np.save(x_f, X_phys)
-                        np.save(yb_f, Yb)
-                        np.save(ye_f, Ye)
-                        np.save(y_t := cdir / "Y_truth.npy", Y_truth)
-                        del y_t
-
-                        # Collect GEFS ensemble spread for baseline comparison on val/test
-                        if split_name in ("val", "test"):
-                            gefs_spr = _fetch_gefs_spread_cycle(init_d, tmp_dir)
-                            if gefs_spr is not None:
-                                np.save(spr_f, gefs_spr)
-
-                        pos_counts += Yb.sum(axis=(0, 2, 3))
-                        tot_counts += Yb.shape[0] * Yb.shape[2] * Yb.shape[3]
-                        manifest["splits"][split_name].append(str(cdir))
-                    except Exception as exc:
-                        manifest["failed"].append(f"{dstr}: {exc}")
-
+                if x_f.exists() and yb_f.exists() and ye_f.exists():
+                    yb_loaded = np.load(yb_f)
+                    pos_counts += yb_loaded.sum(axis=(0, 2, 3))
+                    tot_counts += yb_loaded.shape[0] * yb_loaded.shape[2] * yb_loaded.shape[3]
+                    manifest["splits"][split_name].append(str(cdir))
                     done += 1
                     if progress_cb:
-                        progress_cb(done, total, f"{split_name}/{dstr}")
-        finally:
-            for ds in era5_cache.values():
-                ds.close()
+                        progress_cb(done, total, f"{split_name}/{dstr} (cached)")
+                    continue
+
+                try:
+                    X_phys = _fetch_gfs_cycle(init_d, tmp_dir)
+                    if X_phys is None:
+                        manifest["failed"].append(f"{dstr}: GFS missing")
+                        done += 1
+                        continue
+                    Y_truth = _extract_era5_truth(init_d, era5_cache_dir)
+                    F_targets = X_phys[:, [0, 1, 2, 5], :, :]
+                    Ye = np.abs(F_targets - Y_truth).astype(np.float32)
+                    Yb = (Ye > tau_vec).astype(np.float32)
+
+                    cdir.mkdir(parents=True, exist_ok=True)
+                    np.save(x_f, X_phys)
+                    np.save(yb_f, Yb)
+                    np.save(ye_f, Ye)
+                    np.save(cdir / "Y_truth.npy", Y_truth)
+
+                    if split_name in ("val", "test"):
+                        gefs_spr = _fetch_gefs_spread_cycle(init_d, tmp_dir)
+                        if gefs_spr is not None:
+                            np.save(spr_f, gefs_spr)
+
+                    pos_counts += Yb.sum(axis=(0, 2, 3))
+                    tot_counts += Yb.shape[0] * Yb.shape[2] * Yb.shape[3]
+                    manifest["splits"][split_name].append(str(cdir))
+                except Exception as exc:
+                    manifest["failed"].append(f"{dstr}: {exc}")
+
+                done += 1
+                if progress_cb:
+                    progress_cb(done, total, f"{split_name}/{dstr}")
 
         if tot_counts > 0:
             manifest["base_rates"] = {
