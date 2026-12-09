@@ -14,7 +14,7 @@ from app.constants import (
 
 VarCode = Literal["t2m", "tp", "z500", "ws850"]
 LayerCode = Literal["confidence", "p_bust", "error"]
-ExportFormat = Literal["geojson", "geotiff", "netcdf"]
+ExportFormat = Literal["geojson", "geotiff", "netcdf", "cap"]
 
 Latitude = Annotated[float, Field(ge=PHI_MIN, le=PHI_MAX)]
 Longitude = Annotated[float, Field(ge=LAMBDA_MIN, le=LAMBDA_MAX)]

@@ -28,6 +28,7 @@ Thumbs.db
 *.npy
 *.nc
 *.pt
+*.onnx
 *.grib2
 *.grib2.*
 backend/data/*.nc

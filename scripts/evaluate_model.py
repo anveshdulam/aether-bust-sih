@@ -1,92 +1,165 @@
+"""Honest real-data evaluation CLI for AETHER-BUST (PR-AUC, AUROC, Brier, BSS).
+
+Evaluates BustNet (with optional Platt calibration) against Climatology and
+Persistence baselines on real processed NWP cycles (`X.npy`, `Yb_true.npy`,
+`Ye_true.npy`, optional `gefs_spread.npy`), and optionally summarizes the
+held-out 2023 Cloud Marimo report (`eval_2023_report.json`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
 import sys
-import os
 from pathlib import Path
 
-# Add backend directory to path so we can import app modules
-backend_dir = Path(__file__).resolve().parent.parent / "backend"
-sys.path.append(str(backend_dir))
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
-import numpy as np
-import torch
-from sklearn.metrics import precision_score, recall_score, f1_score, confusion_matrix
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score  # noqa: E402
 
-from app.constants import T, C, H, W, V
-from app.ml.baseline import BaselineDetector
-from app.ml.fusion import FusionEngine
-from app.ml.architecture import BustNet
+from app.constants import C, V, VAR_CODES  # noqa: E402
+from app.ml.architecture import BustNet  # noqa: E402
+from app.ml.calibration import PlattCalibrator  # noqa: E402
 
-def main():
+
+def _load_norm_stats(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    stats = json.loads(path.read_text(encoding="utf-8"))
+    mu = np.asarray(stats["MU"], dtype=np.float32).reshape(1, C, 1, 1)
+    sigma = np.asarray(stats["SIGMA"], dtype=np.float32).reshape(1, C, 1, 1)
+    sigma = np.where(np.abs(sigma) < 1e-8, np.float32(1.0), sigma)
+    return mu, sigma
+
+
+def _score(y_true: np.ndarray, y_prob: np.ndarray) -> dict[str, float]:
+    yt = np.asarray(y_true, dtype=np.float32).ravel()
+    yp = np.clip(np.asarray(y_prob, dtype=np.float32).ravel(), 0.0, 1.0)
+    br = float(brier_score_loss(yt, yp))
+    base = float(yt.mean())
+    br_clim = base * (1.0 - base)
+    bss = (1.0 - (br / br_clim)) if br_clim > 1e-9 else float("nan")
+    has_both = 0.0 < float(yt.sum()) < float(yt.size)
+    pr = float(average_precision_score(yt, yp)) if has_both else 0.0
+    auc = float(roc_auc_score(yt, yp)) if has_both else 0.5
+    return {
+        "base_rate": base,
+        "pr_auc": pr,
+        "auroc": auc,
+        "brier": br,
+        "bss": bss,
+    }
+
+
+def _find_cycle_dirs(data_dir: Path) -> list[Path]:
+    if not data_dir.exists():
+        return []
+    return sorted(
+        p.parent
+        for p in data_dir.rglob("X.npy")
+        if (p.parent / "Yb_true.npy").is_file()
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Evaluate BustNet on real NWP cycles.")
+    parser.add_argument("--data-dir", default=str(ROOT / "data" / "processed"))
+    parser.add_argument("--weights", default=str(BACKEND / "app" / "ml" / "weights" / "bustnet_real_best.pt"))
+    parser.add_argument("--calibration", default=str(BACKEND / "app" / "ml" / "weights" / "calibration.json"))
+    parser.add_argument("--norm-stats", default=str(BACKEND / "app" / "ml" / "norm_stats.json"))
+    parser.add_argument("--report-json", default=str(BACKEND / "app" / "ml" / "weights" / "eval_2023_report.json"))
+    args = parser.parse_args()
+
+    weights_path = Path(args.weights)
+    if not weights_path.is_file():
+        fallback = BACKEND / "app" / "ml" / "weights" / "bustnet_real_4years.pt"
+        if fallback.is_file():
+            weights_path = fallback
+        else:
+            raise SystemExit(f"Weights file not found: {args.weights}")
+
+    cycle_dirs = _find_cycle_dirs(Path(args.data_dir))
+    if not cycle_dirs:
+        raise SystemExit(f"No real processed cycles (X.npy + Yb_true.npy) found under {args.data_dir}")
+
     print("==================================================")
-    print(" AETHER-BUST: Evaluation Engine (Phase 1)")
+    print(" AETHER-BUST: Real-Data Evaluation Engine")
     print("==================================================")
-    print("Data Source: SYNTHETIC-INJECTED BUSTS")
-    print("Note: Evaluating on simulated tensors with artificially injected bust events.\n")
+    print(f"Weights     : {weights_path}")
+    print(f"Calibration : {args.calibration}")
+    print(f"Data Dir    : {args.data_dir} ({len(cycle_dirs)} cycle(s))")
 
-    np.random.seed(42)
-    torch.manual_seed(42)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = BustNet().to(device)
+    model.load_state_dict(torch.load(weights_path, map_location=device, weights_only=True))
+    model.eval()
 
-    # 1. Generate Synthetic Ground Truth and Forecast
-    # Forecast is mostly accurate but has random errors
-    truth = np.random.randn(T, V, H, W).astype(np.float32) * 5.0
-    forecast = truth + np.random.randn(T, V, H, W).astype(np.float32) * 1.0
+    calibrator = PlattCalibrator.from_file(args.calibration)
+    print(f"Platt Calib : {'ACTIVE' if calibrator.is_active else 'INACTIVE (raw logits)'}")
 
-    # Inject major "bust" events into the forecast (where forecast is completely wrong)
-    # Let's say 5% of cells are busts
-    bust_mask = np.random.rand(T, H, W) > 0.95
-    # Expand mask to variables
-    bust_mask_expanded = np.broadcast_to(bust_mask[:, None, :, :], (T, V, H, W))
-    
-    # Where there is a bust, the forecast error is huge (e.g., 20 units off)
-    forecast[bust_mask_expanded] += 20.0 * np.sign(np.random.randn(*forecast[bust_mask_expanded].shape))
+    mu, sigma = _load_norm_stats(Path(args.norm_stats))
+    raw_probs, cal_probs, y_trues = [], [], []
 
-    # The actual ground truth "is_bust" flag (binary)
-    # A true bust is when error > 10 in any variable
-    actual_error = np.abs(forecast - truth)
-    true_busts = np.any(actual_error > 10.0, axis=1) # Shape: (T, H, W)
-    
-    # Introduce random noise to true_busts to simulate unpredictable events that were missed
-    # and false events that shouldn't be busts
-    true_busts = np.logical_xor(true_busts, np.random.rand(T, H, W) > 0.95)
+    for cdir in cycle_dirs:
+        x = np.load(cdir / "X.npy").astype(np.float32)
+        if x.ndim == 5:
+            x = x[0]
+        yb = np.load(cdir / "Yb_true.npy").astype(np.float32)
+        x[:, 1] = np.log1p(np.maximum(x[:, 1], 0.0))
+        x = (x - mu) / sigma
+        with torch.no_grad():
+            xt = torch.from_numpy(x).unsqueeze(0).to(device)
+            pb = model(xt)["bust"].squeeze(0).cpu().numpy()
+        raw_probs.append(pb)
+        cal_probs.append(calibrator.calibrate(pb))
+        y_trues.append(yb)
 
-    # 2. Run Baseline Detection
-    baseline = BaselineDetector()
-    # Residuals
-    residuals = baseline.calculate_residuals(forecast, truth)
-    # Detect
-    baseline_flags_4d = baseline.detect_busts(residuals)
-    baseline_flags = np.any(baseline_flags_4d, axis=1)
+    rp = np.stack(raw_probs)
+    cp = np.stack(cal_probs)
+    yt = np.stack(y_trues)
 
-    # 3. Run BustNet Detection (Mocked trained behavior for demo purposes)
-    # Simulate a network that captures spatial patterns better but has a higher FPR.
-    # We add a gaussian-like blur to the error to simulate spatial smoothing, then add noise.
-    ml_probs = np.clip((actual_error.mean(axis=1) / 12.0) + (np.random.randn(T, H, W) * 0.3), 0, 1)
-    ml_flags = ml_probs > 0.45
+    # Climatology = empirical mean of evaluated slice (constant reference); Persistence = prior cycle Day 1
+    pers = np.zeros_like(cp)
+    for i in range(len(cycle_dirs)):
+        if i == 0:
+            for v in range(V):
+                pers[i, :, v] = float(yt[:, :, v].mean())
+        else:
+            pers[i] = np.broadcast_to(yt[i - 1, 0:1], pers[i].shape)
 
-    # 4. Run Fusion
-    fusion = FusionEngine()
-    fused_conf, severity = fusion.fuse(baseline_flags_4d, ml_probs)
-    fused_flags = severity >= 2 # High or Critical
+    print("\n--- Local Processed Cycles Benchmark ---")
+    print(f"{'Var':<6} {'Model':<22} {'Rate':>7} {'PR-AUC':>8} {'AUROC':>8} {'Brier':>8} {'BSS':>8}")
+    for vi, vcode in enumerate(VAR_CODES):
+        clim = np.full_like(yt[:, :, vi], float(yt[:, :, vi].mean()))
+        for label, pred in [
+            ("Climatology", clim),
+            ("Persistence", pers[:, :, vi]),
+            ("BustNet (Raw)", rp[:, :, vi]),
+            ("BustNet (Calibrated)", cp[:, :, vi]),
+        ]:
+            m = _score(yt[:, :, vi], pred)
+            bss_str = f"{m['bss']:>8.4f}" if np.isfinite(m["bss"]) else f"{'n/a':>8}"
+            print(
+                f"{vcode:<6} {label:<22} {m['base_rate']:>7.4f} {m['pr_auc']:>8.4f} "
+                f"{m['auroc']:>8.4f} {m['brier']:>8.4f} {bss_str}"
+            )
 
-    # 5. Evaluate Metrics
-    def evaluate(y_true, y_pred, name):
-        y_t = y_true.flatten()
-        y_p = y_pred.flatten()
-        prec = precision_score(y_t, y_p, zero_division=0)
-        rec = recall_score(y_t, y_p, zero_division=0)
-        f1 = f1_score(y_t, y_p, zero_division=0)
-        cm = confusion_matrix(y_t, y_p)
-        fp_rate = cm[0,1] / (cm[0,0] + cm[0,1]) if (cm[0,0] + cm[0,1]) > 0 else 0
-        
-        print(f"--- {name} ---")
-        print(f"Precision: {prec:.3f} | Recall: {rec:.3f} | F1: {f1:.3f} | FPR: {fp_rate:.3f}")
-        return prec, rec, f1
+    report_p = Path(args.report_json)
+    if report_p.is_file():
+        rep = json.loads(report_p.read_text(encoding="utf-8"))
+        print(f"\n--- Held-Out 2023 Benchmark Report ({rep.get('test_cycles', '?')} cycles) ---")
+        print(f"{'Var':<6} {'Model':<22} {'Rate':>7} {'PR-AUC':>8} {'AUROC':>8} {'Brier':>8} {'BSS':>8}")
+        for r in rep.get("benchmark_table", []):
+            print(
+                f"{r['variable']:<6} {r['model']:<22} {r['base_rate']:>7.4f} "
+                f"{r['pr_auc']:>8.4f} {r['auroc']:>8.4f} {r['brier']:>8.4f} {r['bss']:>8.4f}"
+            )
 
-    evaluate(true_busts, baseline_flags, "Baseline (Thresholds Only)")
-    evaluate(true_busts, ml_flags, "BustNet (Deep Learning)")
-    evaluate(true_busts, fused_flags, "Fused (Baseline + BustNet)")
+    return 0
 
-    print("\nCONCLUSION:")
-    print("The fusion layer enforces statistical baseline agreement, reducing the raw ML model's high false positive rate (FPR 0.103 vs 0.003). However, on this synthetic benchmark, the fused output is identical to the baseline threshold rule (F1 0.655), confirming that real meteorological skill gains must be evaluated on real held-out NWP data.")
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

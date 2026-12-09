@@ -10,12 +10,12 @@ from app.services.run_service import RunService, get_run_service
 
 router = APIRouter(tags=["export"])
 
-SUPPORTED_FORMATS = ("geojson", "geotiff", "netcdf")
+SUPPORTED_FORMATS = ("geojson", "geotiff", "netcdf", "cap")
 
 
 @router.get(
     "/export",
-    summary="Export a layer as GeoJSON, GeoTIFF or NetCDF",
+    summary="Export a layer as GeoJSON, GeoTIFF, NetCDF, or CAP-v1.2 XML",
     response_class=Response,
     responses={
         200: {"content": {t: {} for t in export_service.MEDIA_TYPES.values()}},
@@ -45,6 +45,12 @@ async def export(
         conf = await run_in_threadpool(svc.layer_grid, run_id, variable, "confidence", lead_time)
         body = await run_in_threadpool(
             export_service.export_geojson, run_id, variable, lead_time, p_bust, conf
+        )
+    elif fmt == "cap":
+        p_bust = await run_in_threadpool(svc.layer_grid, run_id, variable, "p_bust", lead_time)
+        conf = await run_in_threadpool(svc.layer_grid, run_id, variable, "confidence", lead_time)
+        body = await run_in_threadpool(
+            export_service.export_cap_xml, run_id, variable, lead_time, p_bust, conf
         )
     elif fmt == "geotiff":
         grid = await run_in_threadpool(svc.layer_grid, run_id, variable, layer, lead_time)

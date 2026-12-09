@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     MONGO_URI: str = "mongodb://mongo:27017"
     MONGO_DB: str = "aether_bust"
     MODEL_WEIGHTS_PATH: str = ""
+    CALIBRATION_PATH: str = ""
     SEED: int = 26079
     CORS_ORIGINS: str = "http://localhost:5173"
     API_VERSION: str = "1.0.0"

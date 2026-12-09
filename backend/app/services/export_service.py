@@ -8,6 +8,8 @@ NetCDF   -- CF-1.10, dims (lead_time, lat, lon).
 
 import json
 import tempfile
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +29,8 @@ from app.constants import (
     lon_vector,
 )
 from app.ml.masking import extract_blobs
-from app.models.common import VAR_STANDARD_NAMES, VAR_UNITS
+from app.ml.reliability import FRI_DISCLAIMER, classify_fri
+from app.models.common import VAR_NAMES, VAR_STANDARD_NAMES, VAR_UNITS
 
 FILL_VALUE = -9999.0
 CRS_EPSG = "EPSG:4326"
@@ -39,8 +42,9 @@ MEDIA_TYPES = {
     "geojson": "application/geo+json",
     "geotiff": "image/tiff",
     "netcdf": "application/x-netcdf",
+    "cap": "application/cap+xml",
 }
-FILE_SUFFIXES = {"geojson": "geojson", "geotiff": "tif", "netcdf": "nc"}
+FILE_SUFFIXES = {"geojson": "geojson", "geotiff": "tif", "netcdf": "nc", "cap": "xml"}
 
 LAYER_UNITS = {"confidence": "percent", "p_bust": "1", "error": None}
 LAYER_STANDARD_NAMES = {
@@ -221,6 +225,98 @@ def export_netcdf(
         ds.to_netcdf(path, format="NETCDF4", encoding=encoding)
         ds.close()
         return path.read_bytes()
+
+
+def export_cap_xml(
+    run_id: str,
+    variable: str,
+    lead_time: int,
+    p_bust: np.ndarray,
+    confidence: np.ndarray,
+) -> bytes:
+    """Export OASIS CAP-v1.2 XML advisory for NWP forecast bust reliability (SIH26079)."""
+    CAP_NS = "urn:oasis:names:tc:emergency:cap:1.2"
+    ET.register_namespace("", CAP_NS)
+
+    def _el(parent, tag: str, text: str | None = None):
+        node = ET.SubElement(parent, f"{{{CAP_NS}}}{tag}")
+        if text is not None:
+            node.text = text
+        return node
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    sent_iso = now.isoformat().replace("+00:00", "+00:00")
+    onset_iso = (now + timedelta(days=max(int(lead_time) - 1, 0))).isoformat()
+    expires_iso = (now + timedelta(days=int(lead_time) + 1)).isoformat()
+
+    p_arr = np.clip(np.asarray(p_bust, dtype=np.float32), 0.0, 1.0)
+    c_arr = np.asarray(confidence, dtype=np.float32)
+    peak_p = float(p_arr.max()) if p_arr.size else 0.0
+    mean_conf = float(np.clip(c_arr.mean() * (100.0 if c_arr.max() <= 1.0 else 1.0), 0.0, 100.0)) if c_arr.size else 0.0
+    fri = classify_fri(peak_p)
+
+    root = ET.Element(f"{{{CAP_NS}}}alert")
+    _el(root, "identifier", f"aether-bust-{run_id}-{variable}-t{lead_time:02d}")
+    _el(root, "sender", "aether-bust@moes.gov.in")
+    _el(root, "sent", sent_iso)
+    _el(root, "status", "Actual")
+    _el(root, "msgType", "Alert")
+    _el(root, "scope", "Restricted")
+    _el(root, "restriction", "Operational Meteorologists and NDMA/SDMA Disaster Operations")
+
+    info = _el(root, "info")
+    _el(info, "language", "en-IN")
+    _el(info, "category", "Met")
+    _el(info, "event", f"NWP Forecast Reliability Advisory ({VAR_NAMES.get(variable, variable)})")
+    _el(info, "urgency", "Expected" if lead_time <= 3 else "Future")
+    _el(info, "severity", fri["cap_severity"])
+    _el(info, "certainty", "Likely" if peak_p >= 0.45 else "Possible")
+    _el(
+        info,
+        "headline",
+        f"Day {lead_time} {VAR_NAMES.get(variable, variable)} Reliability: {fri['label']} (Peak Bust Risk {peak_p * 100:.1f}%)",
+    )
+    _el(
+        info,
+        "description",
+        f"{fri['guidance']} Mean domain confidence: {mean_conf:.1f}%. {FRI_DISCLAIMER}",
+    )
+    _el(info, "instruction", "Cross-check ensemble spread and regional observations before issuing public bulletins.")
+    _el(info, "onset", onset_iso)
+    _el(info, "expires", expires_iso)
+
+    for pname, pval in [
+        ("run_id", run_id),
+        ("variable", variable),
+        ("lead_time_days", str(int(lead_time))),
+        ("fri_tier", fri["code"]),
+        ("peak_p_bust", f"{peak_p:.4f}"),
+        ("threshold", f"{float(TAU[variable]):.2f}"),
+    ]:
+        param = _el(info, "parameter")
+        _el(param, "valueName", pname)
+        _el(param, "value", pval)
+
+    blobs = extract_blobs(p_arr)
+    if blobs:
+        for idx, blob in enumerate(blobs[:25]):
+            ring = clamp_ring(blob.polygon["coordinates"][0])
+            # CAP v1.2 polygon expects space-separated "lat,lon" coordinates.
+            poly_str = " ".join(f"{pt[1]:.4f},{pt[0]:.4f}" for pt in ring)
+            area = _el(info, "area")
+            _el(
+                area,
+                "areaDesc",
+                f"Bust Cluster #{idx + 1} (Peak P={blob.peak_probability * 100:.1f}%, Driver={blob.dominant_driver}, Area={blob.area_km2:.0f} km2)",
+            )
+            _el(area, "polygon", poly_str)
+    else:
+        area = _el(info, "area")
+        _el(area, "areaDesc", "India Meteorological Domain (No Critical Contiguous Bust Cluster)")
+        _el(area, "polygon", f"{LAT_MIN},{LON_MIN} {LAT_MIN},{LON_MAX} {LAT_MAX},{LON_MAX} {LAT_MAX},{LON_MIN} {LAT_MIN},{LON_MIN}")
+
+    xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return xml_bytes
 
 
 def filename_for(run_id: str, variable: str, layer: str, lead_time: int, fmt: str) -> str:

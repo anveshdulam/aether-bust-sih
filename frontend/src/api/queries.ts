@@ -116,3 +116,80 @@ export const useTelemetry = () => {
     refetchInterval: 15000 // Poll every 15s per TRD
   });
 };
+
+export interface RunMetricsResponse {
+  run_id: string;
+  variable: VarCode;
+  calibrated: boolean;
+  confidence_curve: {
+    lead_time: number;
+    confidence: number;
+    mean_p_bust: number;
+    flagged_cells: number;
+  }[];
+  benchmark: {
+    source: string;
+    test_cycles: number;
+    pr_auc: number;
+    auroc: number;
+    brier: number;
+    bss: number;
+  } | null;
+}
+
+export const useRunMetrics = (runId: string | null, variable: VarCode) => {
+  return useQuery({
+    queryKey: ['run-metrics', runId, variable],
+    queryFn: async () => {
+      const res = await apiClient.get<RunMetricsResponse>('/telemetry/run-metrics', {
+        params: { run_id: runId, variable }
+      });
+      return res.data;
+    },
+    enabled: !!runId
+  });
+};
+
+export interface DistrictSummaryItem {
+  id: string;
+  district: string;
+  state: string;
+  basin: string;
+  lat: number;
+  lon: number;
+  n_cells: number;
+  peak_p_bust: number;
+  mean_p_bust: number;
+  mean_confidence: number;
+  mean_expected_error: number;
+  fri_code: string;
+  fri_label: string;
+  fri_color: string;
+  guidance: string;
+}
+
+export const useDistrictSummary = (runId: string | null, variable: VarCode, leadTime: LeadTime) => {
+  return useQuery({
+    queryKey: ['district-summary', runId, variable, leadTime],
+    queryFn: async () => {
+      const res = await apiClient.get<{ items: DistrictSummaryItem[]; total: number }>('/district-summary', {
+        params: { run_id: runId, variable, lead_time: leadTime, limit: 12 }
+      });
+      return res.data.items;
+    },
+    enabled: !!runId
+  });
+};
+
+export const useReliabilitySummary = (runId: string | null, variable: VarCode, leadTime: LeadTime) => {
+  return useQuery({
+    queryKey: ['reliability-summary', runId, variable, leadTime],
+    queryFn: async () => {
+      const res = await apiClient.get<any>('/reliability-summary', {
+        params: { run_id: runId, variable, lead_time: leadTime }
+      });
+      return res.data;
+    },
+    enabled: !!runId
+  });
+};

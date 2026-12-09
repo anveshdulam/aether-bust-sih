@@ -247,6 +247,62 @@ class RunService:
         v = VAR_CODES.index(variable)
         return (result.bust if layer == "p_bust" else result.error)[:, v]
 
+    def run_metrics(self, run_id: str, variable: str) -> dict:
+        """Real 10-day confidence/bust curve for a run plus held-out benchmark metrics if available."""
+        import json
+        from pathlib import Path
+
+        result = self.get_result(run_id)
+        v = VAR_CODES.index(variable)
+        curve = []
+        for idx in range(T):
+            conf_slice = np.asarray(result.confidence[idx], dtype=np.float32)
+            p_slice = np.asarray(result.bust[idx, v], dtype=np.float32)
+            conf_pct = float(conf_slice.mean()) * (100.0 if float(conf_slice.max()) <= 1.0 else 1.0)
+            curve.append(
+                {
+                    "lead_time": idx + 1,
+                    "confidence": round(float(np.clip(conf_pct, 0.0, 100.0)), 2),
+                    "mean_p_bust": round(float(p_slice.mean()), 4),
+                    "flagged_cells": int((p_slice >= 0.5).sum()),
+                }
+            )
+
+        benchmark = None
+        weights_dir = Path(__file__).resolve().parents[1] / "ml" / "weights"
+        report_path = weights_dir / "eval_2023_report.json"
+        if report_path.is_file():
+            try:
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                rows = report.get("benchmark_table", [])
+                match = next(
+                    (
+                        r
+                        for r in rows
+                        if r.get("variable") == variable and "Calibrated" in str(r.get("model", ""))
+                    ),
+                    None,
+                )
+                if match:
+                    benchmark = {
+                        "source": "heldout_2023_report",
+                        "test_cycles": int(report.get("test_cycles", 0)),
+                        "pr_auc": float(match.get("pr_auc", 0.0)),
+                        "auroc": float(match.get("auroc", 0.0)),
+                        "brier": float(match.get("brier", 0.0)),
+                        "bss": float(match.get("bss", 0.0)),
+                    }
+            except Exception:
+                benchmark = None
+
+        return {
+            "run_id": run_id,
+            "variable": variable,
+            "calibrated": bool(self.runner.calibrator.is_active),
+            "confidence_curve": curve,
+            "benchmark": benchmark,
+        }
+
     def detections(self, run_id: str) -> list[dict]:
         """
         Per-variable, per-lead detections for cells where p_v >= 0.5 (AC-F2-2).

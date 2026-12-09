@@ -1,10 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from fastapi.concurrency import run_in_threadpool
 
 from app.db import client as db_client
 from app.models import Page, TelemetryEvent
+from app.models.common import VarCode
 from app.models.telemetry import TelemetryKind, TelemetrySeverity
+from app.services.run_service import RunService, get_run_service
 
 router = APIRouter(tags=["telemetry"])
 
@@ -37,3 +40,12 @@ async def telemetry(
     async for doc in cursor:
         items.append(TelemetryEvent(**{k: doc.get(k) for k in EVENT_FIELDS}))
     return Page[TelemetryEvent](items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/telemetry/run-metrics", summary="Real per-lead confidence curve and held-out benchmark stats")
+async def run_metrics(
+    run_id: Annotated[str, Query(min_length=1)],
+    variable: VarCode = "tp",
+    svc: RunService = Depends(get_run_service),
+) -> dict:
+    return await run_in_threadpool(svc.run_metrics, run_id, variable)

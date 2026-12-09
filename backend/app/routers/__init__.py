@@ -8,6 +8,7 @@ from app.routers import (
     telemetry,
     live,
     chat,
+    reliability,
 )
 
 # Routers mounted under /api/v1 by the app factory, in catalogue order (TRD 5.2).
@@ -20,6 +21,7 @@ API_ROUTERS = (
     telemetry.router,
     live.router,
     chat.router,
+    reliability.router,
 )
 
 # Mounted at the app root.

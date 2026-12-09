@@ -8,6 +8,7 @@ import torch
 from app.config import get_settings
 from app.constants import SEED, T, C, H, W, V, VAR_CODES, W_CONF
 from app.ml.architecture import BustNet
+from app.ml.calibration import PlattCalibrator
 from app.ml.confidence import confidence_index
 from app.ml.masking import extract_blobs
 from app.ml.baseline import BaselineDetector
@@ -60,6 +61,8 @@ class InferenceRunner:
         )
 
         self.weights_path = None
+        self.calibration_path = None
+        self.calibrator = PlattCalibrator()
         self.fallback_mode = False
 
         self.artifacts_root = (
@@ -134,7 +137,27 @@ class InferenceRunner:
         # ---------------------------------------------------------
         self.model.eval()
 
+        # Load optional Platt calibration alongside real weights when configured or co-located.
+        cal_setting = get_settings().CALIBRATION_PATH.strip()
+        if cal_setting.lower() == "none":
+            self.calibrator = PlattCalibrator()
+        elif cal_setting:
+            cal_path = Path(cal_setting)
+            if not cal_path.is_absolute():
+                cal_path = _BACKEND_ROOT.parent / cal_path
+            self.calibrator = PlattCalibrator.from_file(cal_path)
+            if self.calibrator.is_active:
+                self.calibration_path = str(cal_path)
+        else:
+            sibling_cal = weights_path.parent / "calibration.json"
+            if sibling_cal.is_file():
+                self.calibrator = PlattCalibrator.from_file(sibling_cal)
+                if self.calibrator.is_active:
+                    self.calibration_path = str(sibling_cal)
+
         print(f"BustNet loaded: {weights_path}")
+        if self.calibrator.is_active:
+            print(f"Platt calibration loaded: {self.calibration_path}")
         print(f"Device: {self.device}")
 
         if self.device.type == "cuda":
@@ -344,6 +367,8 @@ class InferenceRunner:
                 out = self.model(X_t)
                 Yb = out["bust"].cpu().numpy()[0]
                 Ye = out["error"].cpu().numpy()[0]
+                if self.calibrator.is_active:
+                    Yb = self.calibrator.calibrate(Yb)
 
         conf_ml = confidence_index(Yb) # [10, 128, 128]
 
