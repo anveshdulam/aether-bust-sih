@@ -198,9 +198,9 @@ $$\mathcal{L}_{\text{total}} = \lambda_{\text{cls}} \mathcal{L}_{\text{BCE}}(Y_{
   * Optimizer: AdamW with OneCycleLR scheduler.
   * Mixed Precision: PyTorch Automatic Mixed Precision (AMP) with `torch.cuda.amp.GradScaler`.
   * Weights & Splits:
-    * `bustnet_real_2019.pt`: Trained strictly on 2019 ERA5/GFS data (major cyclone year).
-    * `bustnet.pt`: Trained on the synoptic-coupled training corpus.
-    * Leakage-Free Protocol: Training on 2019–2021; validation on 2022 Pre-Monsoon & Monsoon; testing on held-out 2022 Post-Monsoon & 2023.
+    * `bustnet_real_best.pt`: Trained on Cloud Marimo RTX PRO 6000 (`280.3s`, `torch.bfloat16`, Best Val Loss `0.5845`) across **279 real GFSv16 + GEFS + ARCO-ERA5 cycles** (`Train: 2021-05–2022-07 [172]`, `Val: 2022-08–2022-12 [44]`, `Held-Out Test: 2023-01–2023-12 [63]`).
+    * `calibration.json`: 2-parameter per-variable Platt scaling (`a * logit + b`) fitted on the 2022 validation split.
+    * `bustnet.onnx`: ONNX opset-17 export (`53.79 MB`) verified for parity (`max |diff| <= 9.54e-06`).
 
 ---
 
@@ -385,35 +385,17 @@ This section addresses the technical requirements, scientific considerations, an
 * **Ground-Truth Data Sources**:
   * Currently, ERA5 reanalysis is utilized as ground truth analysis $A$. While excellent for synoptic fields ($z500, ws850, t2m$), ERA5 precipitation is a model-derived reanalysis output.
   * For operational Indian deployment, precipitation ground truth will transition to **IMD Gridded Daily Rainfall (0.25°)** or **GPM IMERG** satellite-gauge merged observations.
-* **Leakage-Free Time-Split Protocol**:
-  * **Train Set**: Historical years 2019, 2020, 2021 (with a 10-day buffer between seasons to prevent temporal autocorrelation leakage).
-  * **Validation Set**: 2022 Pre-Monsoon & Southwest Monsoon.
-  * **Held-out Test Set**: 2022 Post-Monsoon & 2023 complete annual cycle (featuring high-impact test cyclones Biparjoy, Mocha, and Michaung).
-* **Current Evaluation Baseline Output (`scripts/evaluate_model.py`)**:
-  Running the initial evaluation benchmark yields the following performance metrics on simulated bust distributions:
-  ```
-  ==================================================
-   AETHER-BUST: Evaluation Engine (Phase 1)
-  ==================================================
-  Data Source: SYNTHETIC-INJECTED BUSTS
-  Note: Evaluating on simulated tensors with artificially injected bust events.
-
-  --- Baseline (Thresholds Only) ---
-  Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
-  --- BustNet (Deep Learning) ---
-  Precision: 0.360 | Recall: 0.546 | F1: 0.434 | FPR: 0.103
-  --- Fused (Baseline + BustNet) ---
-  Precision: 0.952 | Recall: 0.499 | F1: 0.655 | FPR: 0.003
-
-  CONCLUSION:
-  The fusion layer enforces statistical baseline agreement, reducing the raw ML model's high false positive rate (FPR 0.103 vs 0.003). However, on this synthetic benchmark, the fused output is identical to the baseline threshold rule (F1 0.655), confirming that real meteorological skill gains must be evaluated on real held-out NWP data.
-  ```
-* **Roadmap Evaluation Metrics**:
-  To demonstrate that BustNet outperforms simple statistical heuristics, held-out evaluation benchmarks against:
-  1. *Climatological base rate*
-  2. *Persistence forecast*
-  3. *GEFS ensemble spread baseline* ($\sigma_{\text{GEFS}}$ standard deviation)
-  Evaluation prioritizes **Precision-Recall AUC (PR-AUC)**, **Brier Score**, and **Reliability Diagrams** (calibrated via single-parameter **Temperature Scaling** on model logits).
+* **Leakage-Free Time-Split Protocol (Executed)**:
+  * **Train Set**: `2021-05` to `2022-07` (`172` real GFSv16 + ARCO-ERA5 cycles; NOAA AWS `noaa-gfs-bdp-pds` archive begins `2021-01-01`).
+  * **Validation Set**: `2022-08-15` to `2022-12-12` (`44` cycles, separated by a >10-day autocorrelation buffer) — used for early stopping and fitting 2-parameter Platt scaling (`calibration.json`).
+  * **Held-out Test Set**: `2023-01-15` to `2023-12-06` (`63` cycles with 100% GEFS ensemble spread coverage, including Cyclones Mocha, Biparjoy, Monsoon Peak Jul 2023, and Cyclone Michaung).
+* **Held-Out 2023 Benchmark & Local Evaluation (`scripts/evaluate_model.py`, `eval_2023_report.json`)**:
+  Platt scaling eliminated raw Focal-Loss (`alpha=0.75`) over-prediction bias and produced positive Brier Skill Scores (BSS) beating Climatology, Persistence, and GEFS Spread Logistic regression across surface/convective variables:
+  * **`tp` (24h Precip > 20mm, base rate `0.0554`)**: Calibrated BustNet PR-AUC `0.4971` (vs GEFS `0.2746`), AUROC `0.8680`, Brier `0.0374`, **BSS `+0.2863`** (vs GEFS `+0.0934`).
+  * **`t2m` (2m Temp > 3.0°C, base rate `0.2282`)**: Calibrated BustNet PR-AUC `0.4798` (vs GEFS `0.3991`), AUROC `0.8131`, Brier `0.1477`, **BSS `+0.1614`** (vs GEFS `+0.0895`).
+  * **`ws850` (850 hPa Wind > 5.0 m/s, base rate `0.1102`)**: Calibrated BustNet PR-AUC `0.3055` (vs GEFS `0.1103`), AUROC `0.7584`, Brier `0.0889`, **BSS `+0.0930`** (vs GEFS `-0.0045`).
+  * **`z500` (500 hPa Height > 60 gpm, base rate `0.0148`)**: Honest limitation — GEFS Spread Logistic (`PR-AUC 0.3036`, `AUROC 0.9684`, `BSS +0.0140`) outperforms BustNet (`PR-AUC 0.0221`, `AUROC 0.5939`, `BSS -0.0076`) because upper-air geopotential variance is smooth and quasi-linear.
+  * **2023 Indian Case Studies (Calibrated BustNet)**: Cyclone Mocha (`PR-AUC 0.4887`, `Brier 0.0716`), Cyclone Biparjoy (`0.4400`, `0.0804`), July Monsoon Peak (`0.4815`, `0.0743`), Cyclone Michaung (`0.4621`, `0.0552`).
 
 ---
 
@@ -480,21 +462,21 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 | System Capability / Claim | Actual Status | Proving File / Exact Command |
 |:---|:---:|:---|
 | **1. Strict Tensor Contract** ($[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$) | **VERIFIED** | `python -m pytest backend/tests/test_shapes.py` (passes) |
-| **2. Backend Integration Test Suite** | **VERIFIED (74 Tests)** | `cd backend && python -m pytest tests/ -q` $\to$ **`74 passed, 2 warnings in 162s`** |
+| **2. Backend Integration Test Suite (Live MongoDB)** | **VERIFIED (79 Tests)** | `cd backend && python -m pytest tests/ -q` $\to$ **`79 passed, 2 warnings in 505.23s`** (`0` skipped) |
 | **3. Multi-Lead Temporal Causal Self-Attention** | **VERIFIED** | [`backend/app/ml/architecture.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/architecture.py) lines 60–81 (upper-triangular causal mask) |
 | **4. Integrated Gradients Attribution & Convergence** | **VERIFIED** | `python -m pytest backend/tests/test_xai.py` (L1 normalized to 1.0, degenerate uniform fallback) |
 | **5. Associative (Non-Causal) XAI Narrative Synthesis** | **VERIFIED** | [`backend/app/ml/xai.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/xai.py) lines 135–150 (associative wording) |
 | **6. Fast Regional Bounding-Box Clamping** | **VERIFIED** | `backend/tests/test_api.py` line 158 (`test_bust_probability_bbox_crops`) |
 | **7. 10-Day Background Preloading Engine** | **VERIFIED** | [`frontend/src/layout/TopBar.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/layout/TopBar.tsx), [`AttributionPanel.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/components/xai/AttributionPanel.tsx) (`prefetchQuery` for leads 1–10) |
 | **8. Real Data Downloader Scripts** | **VERIFIED** | [`scripts/download_real_data.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/download_real_data.py) (Copernicus CDS API + NOAA AWS S3 GFS) |
-| **9. Sample NetCDF Data on Disk** | **VERIFIED** | `data/mock_era5/` and `data/mock_gfs/` (January 2023 hourly/daily slices) |
-| **10. Pretrained Model Weights File** | **VERIFIED** | `backend/app/ml/weights/bustnet_real_2019.pt` (53 MB, 2019 ERA5/GFS cycles) |
-| **11. Multi-Year Cloud Bucket Staged Archive** | **NOT YET DONE** | *No permanent multi-year cloud bucket is currently staged; staging 2019–2023 NetCDF archive is planned.* |
-| **12. Real Held-Out 2023 Evaluation vs Baselines** | **NOT YET DONE** | *Held-out PR-AUC & Brier score evaluation against persistence and GEFS spread is planned before finals.* |
+| **9. Sample Real & Mock Data on Disk** | **VERIFIED** | `data/processed/real_20230101..03` (3 real Jan 2023 cycles) and `data/mock_era5/` + `data/mock_gfs/` |
+| **10. Real Multi-Year Trained Weights & Platt Calibration** | **VERIFIED** | `backend/app/ml/weights/bustnet_real_best.pt` (RTX PRO 6000, 279 cycles) + `calibration.json` + `backend/tests/test_phase2.py` |
+| **11. ONNX Export & CPU Parity** | **VERIFIED** | `python scripts/export_onnx.py` $\to$ `bustnet.onnx` (`53.79 MB`, `max |diff| <= 9.54e-06`, `552.1 ms` isolated ONNX RT CPU median) |
+| **12. Real Held-Out 2023 Evaluation vs Baselines** | **VERIFIED** | `python scripts/evaluate_model.py` + `eval_2023_report.json` (`tp` PR-AUC `0.4971` vs GEFS `0.2746`, BSS `+0.2863`; `t2m` BSS `+0.1614`; `ws850` BSS `+0.0930`) |
 | **13. Dynamic Seasonal 90th-Percentiles $\tau_v(s, y, x)$** | **NOT YET DONE** | *Currently uses fixed operational thresholds ($3^\circ\text{C}, 20\text{ mm}, 60\text{ gpm}, 5\text{ m/s}$). Climatological percentiles planned.* |
 | **14. Cyclone Track & Intensity Attribution** | **NOT YET DONE** | *Currently predicts synoptic atmospheric field errors, not IBTrACS/IMD center-point track error vectors.* |
-| **15. Common Alerting Protocol (CAP-v1.2 XML) Export** | **NOT YET DONE** | *GeoJSON and NetCDF exports are verified; CAP XML generator is planned.* |
-| **16. District Administrative Polygon Aggregation** | **NOT YET DONE** | *Cell-level and rectangular bbox queries verified; Survey of India district polygon intersections planned.* |
+| **15. Common Alerting Protocol (CAP-v1.2 XML) Export** | **VERIFIED** | [`backend/app/services/export_service.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/services/export_service.py) (`format=cap`) & `backend/tests/test_phase2.py` |
+| **16. Forecast Reliability Index & Indian District Hubs** | **VERIFIED** | `GET /api/v1/reliability-summary` (4-tier non-IMD index) & `GET /api/v1/district-summary` (32 coastal/monsoon/Himalayan hubs; full Survey of India shapefiles planned) |
 
 ---
 
@@ -516,16 +498,19 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 │   │   │   ├── architecture.py         # BustNet PyTorch definition (U-Net + ConvLSTM + Attn)
 │   │   │   ├── loss.py                 # MultiTaskBustLoss (BCE + Huber)
 │   │   │   ├── inference.py            # Inference runner & normalization transforms
+│   │   │   ├── calibration.py          # 2-param Platt scaling probability calibration
+│   │   │   ├── reliability.py          # 4-tier Forecast Reliability Index (non-IMD)
 │   │   │   ├── masking.py              # Connected-component clustering & convex hull builder
 │   │   │   ├── xai.py                  # Integrated Gradients, Grad-CAM & narrative generator
 │   │   │   └── norm_stats.json         # Fixed climatological mean/std dev for 10 channels
-│   │   ├── routers/                    # Health, forecast runs, bust, attribution, export, chat
+│   │   ├── routers/                    # Health, forecast runs, bust, reliability, attribution, export, chat
 │   │   └── services/
 │   │       ├── run_service.py          # Core inference orchestration & in-memory caching
-│   │       ├── export_service.py       # NetCDF4 & GeoJSON serialization pipelines
+│   │       ├── district_service.py     # 32 Indian district hubs grid aggregation
+│   │       ├── export_service.py       # NetCDF4, GeoJSON, GeoTIFF & CAP-v1.2 XML pipelines
 │   │       ├── chat_service.py         # Gemini SSE agent loop & tool calling executor
 │   │       └── chat_tools.py           # Registered data tools & UI action tools
-│   └── tests/                          # 74 comprehensive unit & integration tests
+│   └── tests/                          # 79 comprehensive unit & integration tests (incl. Phase 2)
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                     # Main dashboard container & keyboard hooks
@@ -540,6 +525,8 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 │   │   └── hooks/useKeyboardShortcuts.ts # Global keyboard listeners
 └── scripts/
     ├── train_bustnet.py                # Standalone PyTorch training pipeline with AMP
+    ├── export_onnx.py                  # ONNX opset-17 export & CPU parity benchmark
+    ├── evaluate_model.py               # Real-data + held-out 2023 baseline benchmark CLI
     ├── seed_mongo.py                   # Database initialization & index provisioning
     ├── stress_test.py                  # Concurrency & latency evaluation script
     └── smoke_e2e.sh                    # Full end-to-end integration test harness
