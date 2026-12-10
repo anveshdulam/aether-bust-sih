@@ -77,8 +77,10 @@ export const useHealth = () => {
     queryKey: ['health'],
     queryFn: async () => {
       // Health is mounted at root, not /api/v1
+      const t0 = performance.now();
       const res = await axios.get<HealthResponse>('/health');
-      return res.data;
+      const latency_ms = Math.max(1, Math.round(performance.now() - t0));
+      return { ...res.data, latency_ms };
     },
     refetchInterval: 30000
   });

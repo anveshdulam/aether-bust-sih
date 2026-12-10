@@ -59,7 +59,7 @@ export default function App() {
         }
         colB={renderColB()}
         colC={
-          <div id="xai-panel" className="flex flex-col min-h-0 pb-16">
+          <div id="xai-panel" className="flex flex-col min-h-0">
             <SectionLabel>Telemetry</SectionLabel>
             <RegionTelemetry />
             <SectionLabel>Explainability (XAI)</SectionLabel>

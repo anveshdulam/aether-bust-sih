@@ -22,6 +22,7 @@ interface AppState {
   leadTime: number;
   viewState: ViewState;
   isChatOpen: boolean;
+  theme: 'dark' | 'light';
 
   // Actions
   setRunId: (id: string | null) => void;
@@ -34,6 +35,7 @@ interface AppState {
   setViewState: (vs: ViewState) => void;
   setLeadTime: (lt: number) => void;
   setIsChatOpen: (isOpen: boolean) => void;
+  toggleTheme: () => void;
 }
 
 // Helper to parse URL params initially
@@ -53,6 +55,17 @@ const getInitialStateFromUrl = () => {
 };
 
 const initialUrlState = getInitialStateFromUrl();
+const getInitialTheme = (): 'dark' | 'light' => {
+  try {
+    const saved = window.localStorage.getItem('aether_theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.dataset.theme = saved;
+      return saved;
+    }
+  } catch {}
+  document.documentElement.dataset.theme = 'dark';
+  return 'dark';
+};
 
 export const useAppStore = create<AppState>((set) => ({
   runId: initialUrlState.runId,
@@ -64,6 +77,7 @@ export const useAppStore = create<AppState>((set) => ({
   baselineMode: initialUrlState.baselineMode,
   leadTime: initialUrlState.leadTime,
   isChatOpen: false,
+  theme: getInitialTheme(),
   viewState: {
     longitude: 83.87, // Center of India
     latitude: 21.87,
@@ -82,6 +96,15 @@ export const useAppStore = create<AppState>((set) => ({
   setViewState: (vs) => set({ viewState: vs }),
   setLeadTime: (lt) => set({ leadTime: lt }),
   setIsChatOpen: (isOpen) => set({ isChatOpen: isOpen }),
+  toggleTheme: () =>
+    set((s) => {
+      const next = s.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try {
+        window.localStorage.setItem('aether_theme', next);
+      } catch {}
+      return { theme: next };
+    }),
 }));
 
 // Sync Zustand state to URL (one-way: Store -> URL)

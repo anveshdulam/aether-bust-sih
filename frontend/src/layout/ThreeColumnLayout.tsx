@@ -14,8 +14,8 @@ export const ThreeColumnLayout: React.FC<ThreeColumnLayoutProps> = ({ colA, colB
       <TopBar />
       
       <div className="flex flex-1 overflow-hidden relative">
-        {/* COL A (Fixed 320px) */}
-        <div className="w-[320px] flex-shrink-0 border-r border-border bg-bg-panel overflow-y-auto flex flex-col z-10">
+        {/* COL A (Fixed 296px) */}
+        <div className="w-[296px] flex-shrink-0 border-r border-border bg-bg-panel overflow-y-auto flex flex-col z-10">
           {colA}
         </div>
         
@@ -24,8 +24,8 @@ export const ThreeColumnLayout: React.FC<ThreeColumnLayoutProps> = ({ colA, colB
           {colB}
         </div>
         
-        {/* COL C (Fixed 380px) */}
-        <div className="w-[380px] flex-shrink-0 border-l border-border bg-bg-panel overflow-y-auto flex flex-col z-10">
+        {/* COL C (Fixed 356px) */}
+        <div className="w-[356px] flex-shrink-0 border-l border-border bg-bg-panel overflow-y-auto flex flex-col z-10">
           {colC}
         </div>
       </div>

@@ -2,16 +2,88 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-canvas: 9 13 20;
+  --bg-panel: 15 21 31;
+  --bg-raised: 22 31 45;
+  --bg-inset: 7 10 16;
+
+  --border-main: 34 46 64;
+  --border-subtle: 24 33 47;
+  --border-strong: 52 72 100;
+
+  --text-primary: 230 237 245;
+  --text-muted: 139 155 176;
+  --text-subtle: 94 110 132;
+
+  --accent-main: 43 132 232;
+  --accent-focus: 88 166 255;
+
+  --status-red: 229 72 77;
+  --status-amber: 240 168 48;
+  --status-sky: 56 168 232;
+  --status-green: 46 184 138;
+}
+
+:root[data-theme="light"] {
+  --bg-canvas: 235 240 245;
+  --bg-panel: 255 255 255;
+  --bg-raised: 243 246 250;
+  --bg-inset: 228 234 241;
+
+  --border-main: 203 213 225;
+  --border-subtle: 226 232 240;
+  --border-strong: 148 163 184;
+
+  --text-primary: 15 23 42;
+  --text-muted: 71 85 105;
+  --text-subtle: 100 116 139;
+
+  --accent-main: 29 111 209;
+  --accent-focus: 37 99 235;
+
+  --status-red: 217 45 55;
+  --status-amber: 196 122 10;
+  --status-sky: 14 116 184;
+  --status-green: 16 142 100;
+}
+
 @layer base {
-  html, body, #root { height: 100%; }
-  body { 
-    background-color: #0e131a;
-    color: #e8ecf1;
-    @apply font-sans text-[13px] antialiased; 
-    font-variant-numeric: tabular-nums; 
+  html, body, #root {
+    height: 100%;
   }
-  :focus-visible { outline: 2px solid #4c9be8; outline-offset: 2px; }
+
+  body {
+    background-color: rgb(var(--bg-canvas));
+    color: rgb(var(--text-primary));
+    @apply font-sans text-[13px] antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--accent-main));
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--border-main));
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--border-strong));
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }

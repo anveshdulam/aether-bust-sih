@@ -1,84 +1,89 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import DeckGL from '@deck.gl/react';
 import { TileLayer } from '@deck.gl/geo-layers';
-import { BitmapLayer, PathLayer } from '@deck.gl/layers';
+import { BitmapLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import { useAppStore } from '../../store/useAppStore';
-import { useConfidenceMap, useErrorMap } from '../../api/queries';
+import { useBustProbability, useConfidenceMap, useErrorMap } from '../../api/queries';
 import { createRasterImage } from './gridUtils';
 import { ScrubberBar } from './ScrubberBar';
 import { MapLegend } from './MapLegend';
 import { useBustPolygonLayer } from './useBustPolygonLayer';
-import { SCALE_ERROR_DIVERGING } from '../../theme/colormaps';
+import {
+  ColorStop,
+  SCALE_BUST_RISK,
+  SCALE_CONFIDENCE,
+  SCALE_ERROR_DIVERGING,
+} from '../../theme/colormaps';
 
-const turboColormap = [
-  [48, 18, 59], [62, 74, 137], [49, 104, 142], [38, 130, 142],
-  [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44],
-  [240, 229, 33], [253, 174, 97], [244, 109, 67], [213, 62, 79],
-  [158, 1, 66]
-];
-
-const getConfidenceColor = (val: number): [number, number, number, number] => {
-  // Lowered the transparency threshold from 0.15 to 0.02 so the user can see the AI is running
-  if (val < 0.02) return [0, 0, 0, 0];
-
-  const normalized = Math.max(0, Math.min(1, val));
-  const maxIdx = turboColormap.length - 1;
-  const exactIdx = normalized * maxIdx;
-  const idx1 = Math.floor(exactIdx);
-  const idx2 = Math.ceil(exactIdx);
-  const frac = exactIdx - idx1;
-
-  const c1 = turboColormap[idx1];
-  const c2 = turboColormap[idx2];
-
-  const r = c1[0] + (c2[0] - c1[0]) * frac;
-  const g = c1[1] + (c2[1] - c1[1]) * frac;
-  const b = c1[2] + (c2[2] - c1[2]) * frac;
-  
-  // Provide faint visibility even for very low confidence so the layer doesn't appear "empty"
-  const a = val > 0.8 ? 220 : val > 0.5 ? 180 : val > 0.15 ? 120 : 60;
-
-  return [r, g, b, a];
-};
-
-const getErrorColor = (val: number): [number, number, number, number] => {
-  // Normalize the error. Assuming error ranges from roughly -3 to +3 for standard vars.
-  // Actually, we'll clamp it arbitrarily for visual purposes if we don't have tau_v handy.
-  const normalized = Math.max(0, Math.min(1, (val + 5) / 10)); // simple generic normalization
-  
-  const scale = SCALE_ERROR_DIVERGING;
+function interpolateScale(scale: ColorStop[], t: number): [number, number, number] {
+  const clamped = Math.max(0, Math.min(1, t));
   let lower = scale[0];
   let upper = scale[scale.length - 1];
-
   for (let i = 0; i < scale.length - 1; i++) {
-    if (normalized >= scale[i].stop && normalized <= scale[i + 1].stop) {
+    if (clamped >= scale[i].stop && clamped <= scale[i + 1].stop) {
       lower = scale[i];
       upper = scale[i + 1];
       break;
     }
   }
+  const span = upper.stop - lower.stop;
+  const frac = span === 0 ? 0 : (clamped - lower.stop) / span;
+  return [
+    Math.round(lower.rgba[0] + (upper.rgba[0] - lower.rgba[0]) * frac),
+    Math.round(lower.rgba[1] + (upper.rgba[1] - lower.rgba[1]) * frac),
+    Math.round(lower.rgba[2] + (upper.rgba[2] - lower.rgba[2]) * frac),
+  ];
+}
 
-  const range = upper.stop - lower.stop;
-  const frac = range === 0 ? 0 : (normalized - lower.stop) / range;
+const getConfidenceColor = (val: number): [number, number, number, number] => {
+  const norm = Math.max(0, Math.min(1, val > 1.0 ? val / 100.0 : val));
+  const [r, g, b] = interpolateScale(SCALE_CONFIDENCE, norm);
+  // Keep low-confidence pockets prominent while letting basemap topography breathe under stable regions.
+  const a = norm < 0.35 ? 215 : norm < 0.65 ? 175 : 115;
+  return [r, g, b, a];
+};
 
-  const r = lower.rgba[0] + (upper.rgba[0] - lower.rgba[0]) * frac;
-  const g = lower.rgba[1] + (upper.rgba[1] - lower.rgba[1]) * frac;
-  const b = lower.rgba[2] + (upper.rgba[2] - lower.rgba[2]) * frac;
-  
-  // Make it fully opaque if there is an error, otherwise faint
-  const a = Math.abs(val) > 0.1 ? 200 : 40;
+const getBustColor = (val: number): [number, number, number, number] => {
+  const norm = Math.max(0, Math.min(1, val));
+  if (norm < 0.05) return [0, 0, 0, 0];
+  const [r, g, b] = interpolateScale(SCALE_BUST_RISK, norm);
+  const a = norm >= 0.7 ? 225 : norm >= 0.45 ? 195 : norm >= 0.2 ? 145 : 75;
+  return [r, g, b, a];
+};
 
+const getErrorColor = (val: number): [number, number, number, number] => {
+  const normalized = Math.max(0, Math.min(1, (val + 5) / 10));
+  const [r, g, b] = interpolateScale(SCALE_ERROR_DIVERGING, normalized);
+  const a = Math.abs(val) > 0.15 ? 195 : 55;
   return [r, g, b, a];
 };
 
 export const RiskMap = () => {
-  const { runId, viewState, setViewState, setSelectedCell, activeRaster, opacity, leadTime, variable } = useAppStore();
-  
+  const {
+    runId,
+    viewState,
+    setViewState,
+    selectedCell,
+    setSelectedCell,
+    activeRaster,
+    opacity,
+    leadTime,
+    variable,
+    theme,
+  } = useAppStore();
+
+  const [hoverCoord, setHoverCoord] = useState<[number, number] | null>(null);
+
   const { data: confidenceData } = useConfidenceMap(runId, leadTime);
+  const { data: bustData } = useBustProbability(
+    activeRaster === 'p_bust' && runId
+      ? { run_id: runId, variables: [variable], lead_times: [leadTime] }
+      : null
+  );
   const { data: errorData } = useErrorMap(
-    runId, 
-    variable, 
-    (activeRaster === 'error' || activeRaster === 'baseline') ? activeRaster : null, 
+    runId,
+    variable,
+    activeRaster === 'error' || activeRaster === 'baseline' ? activeRaster : null,
     leadTime
   );
   const bustLayer = useBustPolygonLayer();
@@ -87,110 +92,194 @@ export const RiskMap = () => {
     if (activeRaster === 'confidence' && confidenceData) {
       const { values, grid } = confidenceData;
       const imageData = createRasterImage(values, grid, getConfidenceColor);
-
       return new BitmapLayer({
         id: 'confidence-raster',
         bounds: [grid.lon_min, grid.lat_min, grid.lon_max, grid.lat_max],
         image: imageData,
-        opacity: opacity,
+        opacity,
         pickable: false,
-        textureParameters: {
-          10241: 9729,
-          10240: 9729,
-        }
+        textureParameters: { 10241: 9729, 10240: 9729 },
       });
+    }
+
+    if (activeRaster === 'p_bust' && bustData?.layers?.length) {
+      const layer = bustData.layers.find((l) => l.variable === variable && l.lead_time === leadTime) ?? bustData.layers[0];
+      const grid = bustData.grid;
+      if (layer && grid) {
+        const imageData = createRasterImage(layer.values, grid, getBustColor);
+        return new BitmapLayer({
+          id: 'p-bust-raster',
+          bounds: [grid.lon_min, grid.lat_min, grid.lon_max, grid.lat_max],
+          image: imageData,
+          opacity,
+          pickable: false,
+          textureParameters: { 10241: 9729, 10240: 9729 },
+        });
+      }
     }
 
     if ((activeRaster === 'error' || activeRaster === 'baseline') && errorData) {
       const { values, grid } = errorData;
       const imageData = createRasterImage(values, grid, getErrorColor);
-
       return new BitmapLayer({
         id: 'error-raster',
         bounds: [grid.lon_min, grid.lat_min, grid.lon_max, grid.lat_max],
         image: imageData,
-        opacity: opacity,
+        opacity,
         pickable: false,
-        textureParameters: {
-          10241: 9729,
-          10240: 9729,
-        }
+        textureParameters: { 10241: 9729, 10240: 9729 },
       });
     }
 
     return null;
-  }, [confidenceData, errorData, activeRaster, opacity]);
+  }, [confidenceData, bustData, errorData, activeRaster, opacity, variable, leadTime]);
 
-  const layers = useMemo(() => [
-    new TileLayer({
-      id: 'basemap-tiles',
-      data: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      minZoom: 0,
-      maxZoom: 19,
-      tileSize: 256,
-      renderSubLayers: (props) => {
-        const { boundingBox } = props.tile;
-        return new BitmapLayer(props, {
-          data: undefined,
-          image: props.data,
-          bounds: [boundingBox[0][0], boundingBox[0][1], boundingBox[1][0], boundingBox[1][1]]
-        });
-      }
-    }),
-    rasterLayer,
-    bustLayer,
-    new TileLayer({
-      id: 'label-tiles',
-      data: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
-      minZoom: 0,
-      maxZoom: 19,
-      tileSize: 256,
-      renderSubLayers: (props) => {
-        const { boundingBox } = props.tile;
-        return new BitmapLayer(props, {
-          data: undefined,
-          image: props.data,
-          bounds: [boundingBox[0][0], boundingBox[0][1], boundingBox[1][0], boundingBox[1][1]]
-        });
-      }
-    }),
-    new PathLayer({
-      id: 'graticule',
-      data: (() => {
-        const lines = [];
-        for (let lat = 10; lat <= 35; lat += 5) {
-          lines.push({ path: [[68.0, lat], [99.75, lat]] });
-        }
-        for (let lon = 70; lon <= 95; lon += 5) {
-          lines.push({ path: [[lon, 6.0], [lon, 37.75]] });
-        }
-        return lines;
-      })(),
-      pickable: false,
-      widthScale: 1,
-      widthMinPixels: 1,
-      getColor: [217, 224, 234, 30],
-      getPath: d => d.path
-    }),
-  ].filter(Boolean), [rasterLayer, bustLayer]);
+  const baseTileUrl =
+    theme === 'light'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+
+  const refTileUrl =
+    theme === 'light'
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'
+      : 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+
+  const layers = useMemo(() => {
+    const graticuleColor: [number, number, number, number] =
+      theme === 'light' ? [51, 65, 85, 40] : [203, 213, 225, 32];
+    const domainColor: [number, number, number, number] =
+      theme === 'light' ? [29, 111, 209, 140] : [88, 166, 255, 115];
+
+    const gridLines: { path: [number, number][] }[] = [];
+    for (let lat = 10; lat <= 35; lat += 5) {
+      gridLines.push({ path: [[68.0, lat], [99.75, lat]] });
+    }
+    for (let lon = 70; lon <= 95; lon += 5) {
+      gridLines.push({ path: [[lon, 6.0], [lon, 37.75]] });
+    }
+
+    const baseLayers: any[] = [
+      new TileLayer({
+        id: `basemap-tiles-${theme}`,
+        data: baseTileUrl,
+        minZoom: 0,
+        maxZoom: 19,
+        tileSize: 256,
+        renderSubLayers: (props) => {
+          const { boundingBox } = props.tile;
+          return new BitmapLayer(props, {
+            data: undefined,
+            image: props.data,
+            bounds: [boundingBox[0][0], boundingBox[0][1], boundingBox[1][0], boundingBox[1][1]],
+          });
+        },
+      }),
+      rasterLayer,
+      bustLayer,
+      new TileLayer({
+        id: `label-tiles-${theme}`,
+        data: refTileUrl,
+        minZoom: 0,
+        maxZoom: 19,
+        tileSize: 256,
+        renderSubLayers: (props) => {
+          const { boundingBox } = props.tile;
+          return new BitmapLayer(props, {
+            data: undefined,
+            image: props.data,
+            bounds: [boundingBox[0][0], boundingBox[0][1], boundingBox[1][0], boundingBox[1][1]],
+          });
+        },
+      }),
+      new PathLayer({
+        id: 'graticule',
+        data: gridLines,
+        pickable: false,
+        widthMinPixels: 1,
+        getColor: graticuleColor,
+        getPath: (d: any) => d.path,
+      }),
+      new PathLayer({
+        id: 'domain-boundary',
+        data: [
+          {
+            path: [
+              [68.0, 6.0],
+              [99.75, 6.0],
+              [99.75, 37.75],
+              [68.0, 37.75],
+              [68.0, 6.0],
+            ],
+          },
+        ],
+        pickable: false,
+        widthMinPixels: 1.5,
+        getColor: domainColor,
+        getPath: (d: any) => d.path,
+      }),
+    ];
+
+    if (selectedCell) {
+      baseLayers.push(
+        new ScatterplotLayer({
+          id: 'selected-cell-reticle',
+          data: [{ position: [selectedCell[1], selectedCell[0]] }],
+          pickable: false,
+          stroked: true,
+          filled: true,
+          radiusUnits: 'pixels',
+          getPosition: (d: any) => d.position,
+          getRadius: 7,
+          getFillColor: [43, 132, 232, 70],
+          getLineColor: [255, 255, 255, 235],
+          lineWidthMinPixels: 2,
+        })
+      );
+    }
+
+    return baseLayers.filter(Boolean);
+  }, [rasterLayer, bustLayer, theme, baseTileUrl, refTileUrl, selectedCell]);
 
   return (
     <div className="w-full h-full relative bg-inset overflow-hidden cursor-crosshair">
       <DeckGL
         viewState={viewState}
-        onViewStateChange={({ viewState }) => setViewState(viewState as any)}
+        onViewStateChange={({ viewState: vs }) => setViewState(vs as any)}
         controller={true}
-        layers={layers as any[]}
-        onClick={(info) => {
-          if (info.coordinate) {
-            setSelectedCell([info.coordinate[1], info.coordinate[0]]);
+        layers={layers}
+        onHover={(info) => {
+          if (info.coordinate && info.coordinate.length >= 2) {
+            setHoverCoord([info.coordinate[1], info.coordinate[0]]);
+          } else {
+            setHoverCoord(null);
           }
         }}
-        getCursor={({ isHovering }) => isHovering ? 'pointer' : 'crosshair'}
+        onClick={(info) => {
+          if (info.coordinate && info.coordinate.length >= 2) {
+            const [lon, lat] = info.coordinate;
+            if (lat >= 6.0 && lat <= 37.75 && lon >= 68.0 && lon <= 99.75) {
+              setSelectedCell([lat, lon]);
+            }
+          }
+        }}
+        getCursor={({ isHovering }) => (isHovering ? 'pointer' : 'crosshair')}
       />
+
+      {/* Station / Cursor Coordinate Readout */}
+      <div className="absolute top-3 left-3 z-10 pointer-events-none flex items-center gap-2 bg-bg-panel/90 border border-border px-2.5 py-1 rounded text-[11px] font-mono text-text-muted">
+        <span className="text-text-primary font-medium">INDIA 0.25°</span>
+        {hoverCoord && (
+          <>
+            <span className="text-border">|</span>
+            <span>
+              {hoverCoord[0].toFixed(2)}°N, {hoverCoord[1].toFixed(2)}°E
+            </span>
+          </>
+        )}
+      </div>
+
       <MapLegend />
       <ScrubberBar />
     </div>
   );
 };
-
