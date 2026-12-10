@@ -110,3 +110,19 @@ async def test_phase2_endpoints_and_cap_export(client, demo_run_id):
     assert r_metrics.status_code == 200
     met = r_metrics.json()
     assert len(met["confidence_curve"]) == 10
+
+
+def test_deterministic_inference_and_chat_provenance(run_service):
+    from app.services.chat_service import ChatAgent
+
+    x = np.zeros((1, 10, 10, H, W), dtype=np.float32)
+    r1 = run_service.runner.run_tensor(x)
+    r2 = run_service.runner.run_tensor(x)
+    assert np.allclose(r1.confidence, r2.confidence)
+    assert np.array_equal(r1.severity, r2.severity)
+
+    agent = ChatAgent(run_service, client=None)  # type: ignore[arg-type]
+    if "real" in agent.settings.MODEL_WEIGHTS_PATH:
+        assert "GFSv16" in agent._get_provenance("gfs_20261209_12z")
+        assert "2019 extreme" not in agent._get_provenance("gfs_20261209_12z")
+        assert "Synthetic demo" in agent._get_provenance("55afd9c6-cac1-5e8e-ae77-1ca36da64ce8")

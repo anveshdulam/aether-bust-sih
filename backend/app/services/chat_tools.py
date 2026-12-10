@@ -21,7 +21,7 @@ def get_attribution(run_id: str, lat: float, lon: float, day: int) -> dict:
     """Uses Integrated Gradients XAI to find the driving atmospheric variables for a forecast bust at a specific coordinate."""
     pass
 
-def compare_days(run_id: str, day_a: int, day_b: int, bbox: Optional[List[float]] = None) -> dict:
+def compare_days(run_id: str, day_a: int, day_b: int) -> dict:
     """Compares the bust risk between two different lead time days to see how risk changes over time."""
     pass
 
@@ -44,6 +44,6 @@ def highlight_bbox(bbox: list[float]) -> dict:
     """Draws a highlighted bounding box on the map. Format: [lon_min, lat_min, lon_max, lat_max]."""
     return {"_ui_action": "highlight_bbox", "params": {"bbox": bbox}}
 
-def fly_to(lat: float, lon: float, zoom: float = 6.0) -> dict:
+def fly_to(lat: float, lon: float, zoom: float) -> dict:
     """Pans and zooms the map camera to a specific latitude and longitude coordinate."""
     return {"_ui_action": "fly_to", "params": {"lat": lat, "lon": lon, "zoom": zoom}}

@@ -62,6 +62,8 @@ class InferenceRunner:
 
         self.weights_path = None
         self.calibration_path = None
+        self.onnx_path = None
+        self.ort_session = None
         self.calibrator = PlattCalibrator()
         self.fallback_mode = False
 
@@ -155,7 +157,31 @@ class InferenceRunner:
                 if self.calibrator.is_active:
                     self.calibration_path = str(sibling_cal)
 
+        # Load sibling ONNX Runtime graph on CPU when available for faster forward passes;
+        # PyTorch self.model stays resident for Captum XAI gradients (Integrated Gradients / Grad-CAM).
+        self.ort_session = None
+        self.onnx_path = None
+        sibling_onnx = weights_path.parent / "bustnet.onnx"
+        if self.device.type == "cpu" and sibling_onnx.is_file():
+            try:
+                import onnxruntime as ort
+
+                sess_opts = ort.SessionOptions()
+                threads = int(os.environ.get("TORCH_NUM_THREADS", "1"))
+                sess_opts.intra_op_num_threads = threads
+                sess_opts.inter_op_num_threads = 1
+                self.ort_session = ort.InferenceSession(
+                    str(sibling_onnx),
+                    sess_options=sess_opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                self.onnx_path = str(sibling_onnx)
+            except Exception as exc:
+                print(f"WARNING: Failed to initialize ONNX Runtime ({exc}); using PyTorch CPU.")
+
         print(f"BustNet loaded: {weights_path}")
+        if self.ort_session is not None:
+            print(f"ONNX Runtime CPU active: {self.onnx_path}")
         if self.calibrator.is_active:
             print(f"Platt calibration loaded: {self.calibration_path}")
         print(f"Device: {self.device}")
@@ -169,6 +195,10 @@ class InferenceRunner:
 
         if self.model is None:
             self.load()
+
+        if self.ort_session is not None:
+            self.ort_session.run(None, {"x": np.zeros((1, T, C, H, W), dtype=np.float32)})
+            return
 
         with torch.no_grad():
             self.model(
@@ -357,6 +387,12 @@ class InferenceRunner:
             # Fallback: ML probabilities are zeroed out (rely entirely on baseline fusion)
             Yb = np.zeros((T, V, H, W), dtype=np.float32)
             Ye = np.zeros((T, V, H, W), dtype=np.float32)
+        elif self.ort_session is not None:
+            ort_bust, ort_err = self.ort_session.run(None, {"x": np.asarray(X_npy, dtype=np.float32)})
+            Yb = np.asarray(ort_bust[0], dtype=np.float32)
+            Ye = np.asarray(ort_err[0], dtype=np.float32)
+            if self.calibrator.is_active:
+                Yb = self.calibrator.calibrate(Yb)
         else:
             with torch.no_grad():
                 X_t = torch.as_tensor(
@@ -370,22 +406,21 @@ class InferenceRunner:
                 if self.calibrator.is_active:
                     Yb = self.calibrator.calibrate(Yb)
 
-        conf_ml = confidence_index(Yb) # [10, 128, 128]
+        conf_ml = confidence_index(Yb)  # [10, 128, 128] in [0.0, 1.0]
 
-        # --- 2. Statistical Baseline Layer ---
-        # For the demo, we simulate the "observation" as a noisy version of the input
-        # We only pass the first V channels (the target variables) to the baseline detector
-        forecast_v = X_npy[0, :, :V]
-        simulated_obs = forecast_v + np.random.randn(*forecast_v.shape).astype(np.float32) * 2.0
-        
-        residuals = self.baseline.calculate_residuals(forecast_v, simulated_obs)
-        baseline_flags_4d = self.baseline.detect_busts(residuals)
-        
-        # --- 3. Fusion Layer ---
-        fused_conf, severity_map = self.fusion.fuse(baseline_flags_4d, conf_ml)
-
-        # Calculate blobs based on the FUSED confidence
-        w = np.array([W_CONF[v] for v in VAR_CODES], dtype=np.float32).reshape(V, 1, 1)
+        # Derive severity deterministically from calibrated BustNet outputs when loaded;
+        # fall back to raw physical anomaly threshold check only when no model weights exist.
+        if self.fallback_mode or self.model is None:
+            forecast_v = np.asarray(X_npy[0, :, :V], dtype=np.float32)
+            baseline_flags_4d = self.baseline.detect_busts(np.abs(forecast_v))
+            fused_conf, severity_map = self.fusion.fuse(baseline_flags_4d, conf_ml)
+        else:
+            fused_conf = conf_ml
+            p_max = np.max(Yb, axis=1)
+            severity_map = np.zeros_like(p_max, dtype=np.int8)
+            severity_map = np.where(p_max > 0.25, np.int8(1), severity_map)
+            severity_map = np.where(p_max > 0.50, np.int8(2), severity_map)
+            severity_map = np.where(p_max > 0.70, np.int8(3), severity_map)
 
         blobs = []
         for t in range(T):
@@ -398,7 +433,7 @@ class InferenceRunner:
         return InferenceResult(
             Yb,
             Ye,
-            fused_conf, # Return fused confidence
+            fused_conf,
             blobs,
-            severity=severity_map
+            severity=severity_map,
         )

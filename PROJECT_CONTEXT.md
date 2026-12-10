@@ -462,16 +462,16 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 | System Capability / Claim | Actual Status | Proving File / Exact Command |
 |:---|:---:|:---|
 | **1. Strict Tensor Contract** ($[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$) | **VERIFIED** | `python -m pytest backend/tests/test_shapes.py` (passes) |
-| **2. Backend Integration Test Suite (Live MongoDB)** | **VERIFIED (79 Tests)** | `cd backend && python -m pytest tests/ -q` $\to$ **`79 passed, 2 warnings in 505.23s`** (`0` skipped) |
+| **2. Backend Integration Test Suite (Live MongoDB)** | **VERIFIED (80 Tests)** | `cd backend && python -m pytest tests/ -q` $\to$ **`80 passed, 2 warnings`** (`0` skipped, incl. ONNX serving & deterministic inference tests) |
 | **3. Multi-Lead Temporal Causal Self-Attention** | **VERIFIED** | [`backend/app/ml/architecture.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/architecture.py) lines 60–81 (upper-triangular causal mask) |
 | **4. Integrated Gradients Attribution & Convergence** | **VERIFIED** | `python -m pytest backend/tests/test_xai.py` (L1 normalized to 1.0, degenerate uniform fallback) |
 | **5. Associative (Non-Causal) XAI Narrative Synthesis** | **VERIFIED** | [`backend/app/ml/xai.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/ml/xai.py) lines 135–150 (associative wording) |
 | **6. Fast Regional Bounding-Box Clamping** | **VERIFIED** | `backend/tests/test_api.py` line 158 (`test_bust_probability_bbox_crops`) |
 | **7. 10-Day Background Preloading Engine** | **VERIFIED** | [`frontend/src/layout/TopBar.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/layout/TopBar.tsx), [`AttributionPanel.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/components/xai/AttributionPanel.tsx) (`prefetchQuery` for leads 1–10) |
 | **8. Real Data Downloader Scripts** | **VERIFIED** | [`scripts/download_real_data.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/download_real_data.py) (Copernicus CDS API + NOAA AWS S3 GFS) |
-| **9. Sample Real & Mock Data on Disk** | **VERIFIED** | `data/processed/real_20230101..03` (3 real Jan 2023 cycles) and `data/mock_era5/` + `data/mock_gfs/` |
+| **9. Live Real GFS Runs & Seed Data** | **VERIFIED** | [`scripts/ingest_real_runs.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/ingest_real_runs.py) (NOAA S3 `gfs_20261209_12z`, `Cyclone Biparjoy`, `Cyclone Mocha` ingested into MongoDB) + `data/mock_*` |
 | **10. Real Multi-Year Trained Weights & Platt Calibration** | **VERIFIED** | `backend/app/ml/weights/bustnet_real_best.pt` (RTX PRO 6000, 279 cycles) + `calibration.json` + `backend/tests/test_phase2.py` |
-| **11. ONNX Export & CPU Parity** | **VERIFIED** | `python scripts/export_onnx.py` $\to$ `bustnet.onnx` (`53.79 MB`, `max |diff| <= 9.54e-06`, `552.1 ms` isolated ONNX RT CPU median) |
+| **11. ONNX Export, CPU Serving & Parity** | **VERIFIED** | `python scripts/export_onnx.py` $\to$ `bustnet.onnx` (`53.79 MB`, `max |diff| <= 9.54e-06`) actively served by `InferenceRunner` on CPU |
 | **12. Real Held-Out 2023 Evaluation vs Baselines** | **VERIFIED** | `python scripts/evaluate_model.py` + `eval_2023_report.json` (`tp` PR-AUC `0.4971` vs GEFS `0.2746`, BSS `+0.2863`; `t2m` BSS `+0.1614`; `ws850` BSS `+0.0930`) |
 | **13. Dynamic Seasonal 90th-Percentiles $\tau_v(s, y, x)$** | **NOT YET DONE** | *Currently uses fixed operational thresholds ($3^\circ\text{C}, 20\text{ mm}, 60\text{ gpm}, 5\text{ m/s}$). Climatological percentiles planned.* |
 | **14. Cyclone Track & Intensity Attribution** | **NOT YET DONE** | *Currently predicts synoptic atmospheric field errors, not IBTrACS/IMD center-point track error vectors.* |
@@ -510,7 +510,7 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 │   │       ├── export_service.py       # NetCDF4, GeoJSON, GeoTIFF & CAP-v1.2 XML pipelines
 │   │       ├── chat_service.py         # Gemini SSE agent loop & tool calling executor
 │   │       └── chat_tools.py           # Registered data tools & UI action tools
-│   └── tests/                          # 79 comprehensive unit & integration tests (incl. Phase 2)
+│   └── tests/                          # 80 comprehensive unit & integration tests (incl. Phase 2)
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                     # Main dashboard container & keyboard hooks
@@ -525,6 +525,7 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 │   │   └── hooks/useKeyboardShortcuts.ts # Global keyboard listeners
 └── scripts/
     ├── train_bustnet.py                # Standalone PyTorch training pipeline with AMP
+    ├── ingest_real_runs.py             # Live NOAA S3 .idx GFS 10-day ingestion into MongoDB
     ├── export_onnx.py                  # ONNX opset-17 export & CPU parity benchmark
     ├── evaluate_model.py               # Real-data + held-out 2023 baseline benchmark CLI
     ├── seed_mongo.py                   # Database initialization & index provisioning

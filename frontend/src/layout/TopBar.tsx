@@ -110,8 +110,14 @@ export const TopBar: React.FC = () => {
               })}
               {!runs && <option>Loading runs...</option>}
             </select>
-            <div className="px-2 py-0.5 rounded bg-bg-raised border border-border text-text-muted text-[11px] uppercase tracking-wider font-semibold whitespace-nowrap shrink-0">
-              Demo (synthetic)
+            <div
+              className={`px-2 py-0.5 rounded border text-[11px] uppercase tracking-wider font-semibold whitespace-nowrap shrink-0 ${
+                activeRun?.source_model === 'GFS'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  : 'bg-bg-raised border-border text-text-muted'
+              }`}
+            >
+              {activeRun?.source_model === 'GFS' ? 'Real NWP (GFS)' : 'Demo (synthetic)'}
             </div>
           </div>
         </div>

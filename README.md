@@ -23,10 +23,10 @@
 | Component | Status | Details |
 |---|---|---|
 | **BustNet architecture** (U-Net + ConvLSTM + Temporal Attention) | Implemented | Strict tensor contract $[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$ |
-| **Data pipeline** (GFS/ERA5 downloaders) | Implemented | Scripts in `scripts/download_real_data.py` (NOAA AWS S3 & Copernicus CDS API) |
+| **Data pipeline** (Live NOAA S3 GFS & ERA5) | Implemented | `scripts/ingest_real_runs.py` streams 10-day NOAA AWS S3 GFS `.idx` cycles into `backend/artifacts/` + MongoDB alongside `scripts/download_real_data.py` |
 | **Training split** (Leakage-free temporal split) | Completed (279 real cycles) | Temporal split with buffer: Train (`2021-05`–`2022-07`, `172` cycles), Val (`2022-08`–`2022-12`, `44` cycles), Held-Out Test (`2023-01`–`2023-12`, `63` cycles) via NOAA GFSv16/GEFS S3 + Google Cloud ARCO-ERA5 |
-| **Model weights & Calibration** | Available | Trained on Cloud Marimo RTX PRO 6000 (`bustnet_real_best.pt`) with 2-parameter Platt Calibration (`calibration.json`) and ONNX export (`bustnet.onnx`, `53.79 MB`) |
-| **Local demo mode** | Implemented | Lightweight physically-coupled synoptic generator & sample NetCDF slices |
+| **Model weights & Calibration** | Available | Trained on Cloud Marimo RTX PRO 6000 (`bustnet_real_best.pt`) with 2-parameter Platt Calibration (`calibration.json`) and live ONNX Runtime CPU serving (`bustnet.onnx`, `53.79 MB`) |
+| **Live Real GFS + Demo Fallback** | Implemented | Real NOAA GFS 10-day runs (`2026-12-09 12Z`, Cyclone Biparjoy, Cyclone Mocha) served by default alongside deterministic synthetic demo runs |
 | **Integrated Gradients attribution** | Implemented | Captum-based driver attribution with convergence delta tracking |
 | **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend, React/Deck.gl UI, FRI 4-tier index, Indian district hubs (`32`), OASIS CAP-v1.2 XML export, Gemini SSE Copilot |
 | **Held-out validation on real 2023 busts** | Completed (`63` test cycles) | Outperforms Climatology, Persistence & GEFS Spread on `tp` (PR-AUC `0.4971`, BSS `+0.2863`), `t2m` (PR-AUC `0.4798`, BSS `+0.1614`), and `ws850` (PR-AUC `0.3055`, BSS `+0.0930`) |

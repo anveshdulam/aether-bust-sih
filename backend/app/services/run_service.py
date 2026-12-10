@@ -441,14 +441,16 @@ class RunService:
         # Fast path for mean_confidence to avoid full CPU inference
         confidence_path = d / "confidence.npy"
         if confidence_path.exists():
-            mean_conf = float(np.clip(np.load(confidence_path).mean(), 0.0, 100.0))
+            conf_arr = np.load(confidence_path)
+            scale = 100.0 if float(conf_arr.max()) <= 1.0 else 1.0
+            mean_conf = float(np.clip(conf_arr.mean() * scale, 0.0, 100.0))
         else:
             mean_conf = 0.0  # Avoid blocking inference on list endpoint
             
         return {
             "run_id": run_id,
             "init_time": deterministic_init_time(run_id),
-            "source_model": "GFS" if "real" in run_id else "SYNTHETIC",
+            "source_model": "GFS" if ("real" in run_id or run_id.startswith("gfs_")) else "SYNTHETIC",
             "n_lead_times": int(T),
             "grid": {
                 "lat_min": float(lat_vector()[0]),
