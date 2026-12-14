@@ -1,310 +1,304 @@
 {
-  "temperatures": {
-    "t2m": 0.2505,
-    "tp": 0.3238,
-    "z500": 10000.0,
-    "ws850": 0.2145
-  },
   "platt_params": {
     "t2m": {
-      "a": 3.9914,
-      "b": -1.2563
+      "a": 2.5,
+      "b": -1.3087
     },
     "tp": {
-      "a": 3.088,
-      "b": -1.5836
+      "a": 2.5,
+      "b": -2.8986
     },
     "z500": {
-      "a": -0.2765,
-      "b": -5.9314
+      "a": 1.6797,
+      "b": -4.3449
     },
     "ws850": {
-      "a": 4.6624,
-      "b": -1.1009
+      "a": 2.5,
+      "b": -2.3945
     }
   },
-  "test_cycles": 63,
-  "gefs_covered_test_cycles": 63,
+  "test_cycles": 64,
+  "gefs_covered_test_cycles": 64,
   "benchmark_table": [
     {
       "variable": "t2m",
       "model": "Climatology",
-      "base_rate": 0.2282,
-      "pr_auc": 0.2282,
+      "base_rate": 0.2283,
+      "pr_auc": 0.2283,
       "auroc": 0.5,
-      "brier": 0.1761,
+      "brier": 0.1762,
       "bss": -0.0
     },
     {
       "variable": "t2m",
       "model": "Persistence",
-      "base_rate": 0.2282,
-      "pr_auc": 0.3592,
+      "base_rate": 0.2283,
+      "pr_auc": 0.359,
       "auroc": 0.6562,
-      "brier": 0.2165,
-      "bss": -0.229
+      "brier": 0.2168,
+      "bss": -0.2305
     },
     {
       "variable": "t2m",
       "model": "GEFS Spread Logistic",
-      "base_rate": 0.2282,
-      "pr_auc": 0.3991,
-      "auroc": 0.7263,
-      "brier": 0.1604,
-      "bss": 0.0895
+      "base_rate": 0.2283,
+      "pr_auc": 0.3996,
+      "auroc": 0.727,
+      "brier": 0.1606,
+      "bss": 0.0886
     },
     {
       "variable": "t2m",
       "model": "BustNet (Raw)",
-      "base_rate": 0.2282,
-      "pr_auc": 0.4798,
-      "auroc": 0.8131,
-      "brier": 0.209,
-      "bss": -0.1867
+      "base_rate": 0.2283,
+      "pr_auc": 0.532,
+      "auroc": 0.8259,
+      "brier": 0.2035,
+      "bss": -0.1552
     },
     {
       "variable": "t2m",
       "model": "BustNet (Calibrated)",
-      "base_rate": 0.2282,
-      "pr_auc": 0.4798,
-      "auroc": 0.8131,
-      "brier": 0.1477,
-      "bss": 0.1614
+      "base_rate": 0.2283,
+      "pr_auc": 0.532,
+      "auroc": 0.8259,
+      "brier": 0.1361,
+      "bss": 0.2274
     },
     {
       "variable": "tp",
       "model": "Climatology",
-      "base_rate": 0.0554,
-      "pr_auc": 0.0554,
+      "base_rate": 0.0564,
+      "pr_auc": 0.0564,
       "auroc": 0.5,
-      "brier": 0.0524,
-      "bss": -0.0011
+      "brier": 0.0532,
+      "bss": -0.0002
     },
     {
       "variable": "tp",
       "model": "Persistence",
-      "base_rate": 0.0554,
-      "pr_auc": 0.0651,
-      "auroc": 0.5276,
-      "brier": 0.0801,
-      "bss": -0.53
+      "base_rate": 0.0564,
+      "pr_auc": 0.0671,
+      "auroc": 0.5297,
+      "brier": 0.0811,
+      "bss": -0.5247
     },
     {
       "variable": "tp",
       "model": "GEFS Spread Logistic",
-      "base_rate": 0.0554,
-      "pr_auc": 0.2746,
-      "auroc": 0.8645,
-      "brier": 0.0475,
-      "bss": 0.0934
+      "base_rate": 0.0564,
+      "pr_auc": 0.2775,
+      "auroc": 0.8634,
+      "brier": 0.0482,
+      "bss": 0.0937
     },
     {
       "variable": "tp",
       "model": "BustNet (Raw)",
-      "base_rate": 0.0554,
-      "pr_auc": 0.4971,
-      "auroc": 0.868,
-      "brier": 0.1159,
-      "bss": -1.2135
+      "base_rate": 0.0564,
+      "pr_auc": 0.5014,
+      "auroc": 0.8962,
+      "brier": 0.1693,
+      "bss": -2.1828
     },
     {
       "variable": "tp",
       "model": "BustNet (Calibrated)",
-      "base_rate": 0.0554,
-      "pr_auc": 0.4971,
-      "auroc": 0.868,
-      "brier": 0.0374,
-      "bss": 0.2863
+      "base_rate": 0.0564,
+      "pr_auc": 0.5014,
+      "auroc": 0.8962,
+      "brier": 0.0378,
+      "bss": 0.289
     },
     {
       "variable": "z500",
       "model": "Climatology",
-      "base_rate": 0.0148,
-      "pr_auc": 0.0148,
+      "base_rate": 0.0146,
+      "pr_auc": 0.0146,
       "auroc": 0.5,
-      "brier": 0.0147,
-      "bss": -0.0053
+      "brier": 0.0145,
+      "bss": -0.0025
     },
     {
       "variable": "z500",
       "model": "Persistence",
-      "base_rate": 0.0148,
-      "pr_auc": 0.0163,
+      "base_rate": 0.0146,
+      "pr_auc": 0.0162,
       "auroc": 0.5168,
-      "brier": 0.0149,
-      "bss": -0.0203
+      "brier": 0.0147,
+      "bss": -0.0199
     },
     {
       "variable": "z500",
       "model": "GEFS Spread Logistic",
-      "base_rate": 0.0148,
-      "pr_auc": 0.3036,
-      "auroc": 0.9684,
-      "brier": 0.0144,
-      "bss": 0.014
+      "base_rate": 0.0146,
+      "pr_auc": 0.3028,
+      "auroc": 0.9683,
+      "brier": 0.0128,
+      "bss": 0.1124
     },
     {
       "variable": "z500",
       "model": "BustNet (Raw)",
-      "base_rate": 0.0148,
-      "pr_auc": 0.0113,
-      "auroc": 0.4061,
-      "brier": 0.0766,
-      "bss": -4.2418
+      "base_rate": 0.0146,
+      "pr_auc": 0.1427,
+      "auroc": 0.8211,
+      "brier": 0.144,
+      "bss": -8.9737
     },
     {
       "variable": "z500",
       "model": "BustNet (Calibrated)",
-      "base_rate": 0.0148,
-      "pr_auc": 0.0221,
-      "auroc": 0.5939,
-      "brier": 0.0147,
-      "bss": -0.0076
+      "base_rate": 0.0146,
+      "pr_auc": 0.1427,
+      "auroc": 0.8211,
+      "brier": 0.0144,
+      "bss": 0.0033
     },
     {
       "variable": "ws850",
       "model": "Climatology",
-      "base_rate": 0.1102,
-      "pr_auc": 0.1102,
+      "base_rate": 0.1115,
+      "pr_auc": 0.1115,
       "auroc": 0.5,
-      "brier": 0.098,
-      "bss": -0.0001
+      "brier": 0.0993,
+      "bss": -0.0022
     },
     {
       "variable": "ws850",
       "model": "Persistence",
-      "base_rate": 0.1102,
-      "pr_auc": 0.1181,
-      "auroc": 0.5184,
-      "brier": 0.1372,
-      "bss": -0.3994
+      "base_rate": 0.1115,
+      "pr_auc": 0.1192,
+      "auroc": 0.5178,
+      "brier": 0.1385,
+      "bss": -0.398
     },
     {
       "variable": "ws850",
       "model": "GEFS Spread Logistic",
-      "base_rate": 0.1102,
-      "pr_auc": 0.1103,
-      "auroc": 0.5004,
-      "brier": 0.0985,
-      "bss": -0.0045
+      "base_rate": 0.1115,
+      "pr_auc": 0.1115,
+      "auroc": 0.5,
+      "brier": 0.0999,
+      "bss": -0.0082
     },
     {
       "variable": "ws850",
       "model": "BustNet (Raw)",
-      "base_rate": 0.1102,
-      "pr_auc": 0.3055,
-      "auroc": 0.7584,
-      "brier": 0.1831,
-      "bss": -0.8672
+      "base_rate": 0.1115,
+      "pr_auc": 0.3697,
+      "auroc": 0.7944,
+      "brier": 0.2232,
+      "bss": -1.2527
     },
     {
       "variable": "ws850",
       "model": "BustNet (Calibrated)",
-      "base_rate": 0.1102,
-      "pr_auc": 0.3055,
-      "auroc": 0.7584,
-      "brier": 0.0889,
-      "bss": 0.093
+      "base_rate": 0.1115,
+      "pr_auc": 0.3697,
+      "auroc": 0.7944,
+      "brier": 0.0861,
+      "bss": 0.131
     }
   ],
   "reliability_bins": [
     {
       "bin": "0.0-0.1",
-      "count": 32182275,
-      "mean_pred": 0.026,
-      "empirical_freq": 0.0317
+      "count": 31860767,
+      "mean_pred": 0.0287,
+      "empirical_freq": 0.0274
     },
     {
       "bin": "0.1-0.2",
-      "count": 3122779,
-      "mean_pred": 0.1396,
-      "empirical_freq": 0.198
+      "count": 3684545,
+      "mean_pred": 0.1412,
+      "empirical_freq": 0.1812
     },
     {
       "bin": "0.2-0.3",
-      "count": 1580405,
-      "mean_pred": 0.2477,
-      "empirical_freq": 0.3213
+      "count": 2133726,
+      "mean_pred": 0.2481,
+      "empirical_freq": 0.3095
     },
     {
       "bin": "0.3-0.4",
-      "count": 1236212,
-      "mean_pred": 0.3479,
-      "empirical_freq": 0.3853
+      "count": 1654749,
+      "mean_pred": 0.3473,
+      "empirical_freq": 0.401
     },
     {
       "bin": "0.4-0.5",
-      "count": 949666,
-      "mean_pred": 0.4478,
-      "empirical_freq": 0.4357
+      "count": 1090798,
+      "mean_pred": 0.446,
+      "empirical_freq": 0.4811
     },
     {
       "bin": "0.5-0.6",
-      "count": 725014,
-      "mean_pred": 0.5476,
-      "empirical_freq": 0.4886
+      "count": 660116,
+      "mean_pred": 0.5459,
+      "empirical_freq": 0.5457
     },
     {
       "bin": "0.6-0.7",
-      "count": 524902,
-      "mean_pred": 0.6471,
-      "empirical_freq": 0.5294
+      "count": 413167,
+      "mean_pred": 0.6463,
+      "empirical_freq": 0.5992
     },
     {
       "bin": "0.7-0.8",
-      "count": 386592,
-      "mean_pred": 0.7479,
-      "empirical_freq": 0.5535
+      "count": 254648,
+      "mean_pred": 0.7455,
+      "empirical_freq": 0.6582
     },
     {
       "bin": "0.8-0.9",
-      "count": 308658,
-      "mean_pred": 0.8485,
-      "empirical_freq": 0.5721
+      "count": 138760,
+      "mean_pred": 0.8443,
+      "empirical_freq": 0.728
     },
     {
       "bin": "0.9-1.0",
-      "count": 271177,
-      "mean_pred": 0.9511,
-      "empirical_freq": 0.5859
+      "count": 51764,
+      "mean_pred": 0.9365,
+      "empirical_freq": 0.8119
     }
   ],
   "case_studies_2023": [
     {
       "event": "Cyclone_Mocha_2023",
       "cycles": 11,
-      "mean_pred_p_bust": 0.112,
-      "max_pred_p_bust": 1.0,
+      "mean_pred_p_bust": 0.103,
+      "max_pred_p_bust": 0.9999,
       "observed_bust_rate": 0.1055,
-      "pr_auc": 0.4887,
-      "brier": 0.0716
+      "pr_auc": 0.5415,
+      "brier": 0.0649
     },
     {
       "event": "Cyclone_Biparjoy_2023",
       "cycles": 12,
-      "mean_pred_p_bust": 0.1069,
-      "max_pred_p_bust": 1.0,
+      "mean_pred_p_bust": 0.0998,
+      "max_pred_p_bust": 0.9995,
       "observed_bust_rate": 0.1135,
-      "pr_auc": 0.44,
-      "brier": 0.0804
+      "pr_auc": 0.4741,
+      "brier": 0.0758
     },
     {
       "event": "Monsoon_Peak_Jul2023",
-      "cycles": 20,
-      "mean_pred_p_bust": 0.0932,
-      "max_pred_p_bust": 0.9976,
-      "observed_bust_rate": 0.1103,
-      "pr_auc": 0.4815,
-      "brier": 0.0743
+      "cycles": 21,
+      "mean_pred_p_bust": 0.0925,
+      "max_pred_p_bust": 0.9906,
+      "observed_bust_rate": 0.1116,
+      "pr_auc": 0.4855,
+      "brier": 0.075
     },
     {
       "event": "Cyclone_Michaung_2023",
       "cycles": 9,
-      "mean_pred_p_bust": 0.0879,
-      "max_pred_p_bust": 1.0,
+      "mean_pred_p_bust": 0.0917,
+      "max_pred_p_bust": 0.9988,
       "observed_bust_rate": 0.0826,
-      "pr_auc": 0.4621,
-      "brier": 0.0552
+      "pr_auc": 0.485,
+      "brier": 0.0536
     }
   ]
 }

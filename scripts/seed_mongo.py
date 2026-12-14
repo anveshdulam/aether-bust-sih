@@ -151,7 +151,7 @@ TELEMETRY = {
         "bust_frequency": 0.31,
         "threshold": 20.0,
     },
-    "created_at": dt("2026-09-15T00:04:12.900Z"),
+    "created_at": datetime.now(timezone.utc),
 }
 
 SEEDS: tuple[tuple[str, str, dict], ...] = (

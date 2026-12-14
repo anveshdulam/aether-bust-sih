@@ -24,12 +24,12 @@
 |---|---|---|
 | **BustNet architecture** (U-Net + ConvLSTM + Temporal Attention) | Implemented | Strict tensor contract $[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$ |
 | **Data pipeline** (Live NOAA S3 GFS & ERA5) | Implemented | `scripts/ingest_real_runs.py` streams 10-day NOAA AWS S3 GFS `.idx` cycles into `backend/artifacts/` + MongoDB alongside `scripts/download_real_data.py` |
-| **Training split** (Leakage-free temporal split) | Completed (279 real cycles) | Temporal split with buffer: Train (`2021-05`–`2022-07`, `172` cycles), Val (`2022-08`–`2022-12`, `44` cycles), Held-Out Test (`2023-01`–`2023-12`, `63` cycles) via NOAA GFSv16/GEFS S3 + Google Cloud ARCO-ERA5 |
-| **Model weights & Calibration** | Available | Trained on Cloud Marimo RTX PRO 6000 (`bustnet_real_best.pt`) with 2-parameter Platt Calibration (`calibration.json`) and live ONNX Runtime CPU serving (`bustnet.onnx`, `53.79 MB`) |
+| **Training split** (Leakage-free temporal split) | Completed (350 real cycles) | Full-season extreme corpus: Train (`2021-04`–`2022-07` incl. Jan–Feb 2022 Winter WD, `230` cycles), Val (`2022-08`–`2022-12`, `56` cycles), Held-Out Test (`2023-01`–`2023-12`, `64` cycles) via NOAA GFSv16/GEFS S3 + Google Cloud ARCO-ERA5 |
+| **Model weights & Calibration** | Available (V2) | Trained on Cloud Marimo RTX PRO 6000 (`bustnet_real_best.pt`, per-var focal balance + macro PR-AUC ckpt) with constrained Platt Calibration (`calibration.json`) and live ONNX Runtime CPU serving (`bustnet.onnx`, `53.79 MB`) |
 | **Live Real GFS + Demo Fallback** | Implemented | Real NOAA GFS 10-day runs (`2026-12-09 12Z`, Cyclone Biparjoy, Cyclone Mocha) served by default alongside deterministic synthetic demo runs |
 | **Integrated Gradients attribution** | Implemented | Captum-based driver attribution with convergence delta tracking |
 | **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend, React/Deck.gl UI, FRI 4-tier index, Indian district hubs (`32`), OASIS CAP-v1.2 XML export, Gemini SSE Copilot |
-| **Held-out validation on real 2023 busts** | Completed (`63` test cycles) | Outperforms Climatology, Persistence & GEFS Spread on `tp` (PR-AUC `0.4971`, BSS `+0.2863`), `t2m` (PR-AUC `0.4798`, BSS `+0.1614`), and `ws850` (PR-AUC `0.3055`, BSS `+0.0930`) |
+| **Held-out validation on real 2023 busts** | Completed (`64` test cycles) | Outperforms Climatology, Persistence & GEFS Spread on `t2m` (PR-AUC `0.5320`, BSS `+0.2274`), `tp` (PR-AUC `0.5014`, BSS `+0.2890`), and `ws850` (PR-AUC `0.3697`, BSS `+0.1310`), plus `z500` AUROC `0.8211` |
 
 ## Problem & Why Existing Approaches Fall Short
 **What is a "Bust"?** A forecast bust occurs when a deterministic numerical weather model (like GFS) deviates from observational analysis (like ERA5) by an extreme margin exceeding operational failure thresholds $\tau_v$ ($3.0^\circ\text{C}$ for $t2m$, $20\text{ mm/24h}$ for $tp$, $60\text{ gpm}$ for $z500$, $5.0\text{ m/s}$ for $ws850$). In future iterations, these fixed thresholds will be augmented with localized seasonal 90th-percentiles.
@@ -108,16 +108,16 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 | `/api/v1/export` | `GET` | Download layers as GeoJSON, GeoTIFF, NetCDF4, or OASIS `CAP-v1.2 XML` (`format=cap`) |
 | `/api/v1/chat` | `POST` | Stream responses from the AETHER AI Chatbot |
 
-## Evaluation Results (Held-Out 2023 Real GFSv16 + GEFS + ERA5, 63 Cycles)
+## Evaluation Results (Held-Out 2023 Real GFSv16 + GEFS + ERA5, 64 Cycles — BustNet V2)
 | Variable | BustNet (Cal.) PR-AUC | GEFS Spread PR-AUC | BustNet (Cal.) AUROC | BustNet (Cal.) Brier | BustNet (Cal.) BSS | GEFS Spread BSS |
 |---|---|---|---|---|---|---|
-| `tp` (Precip > 20mm, rate 0.0554) | **0.4971** | 0.2746 | **0.8680** | **0.0374** | **+0.2863** | +0.0934 |
-| `t2m` (Temp > 3°C, rate 0.2282) | **0.4798** | 0.3991 | **0.8131** | **0.1477** | **+0.1614** | +0.0895 |
-| `ws850` (Wind > 5 m/s, rate 0.1102) | **0.3055** | 0.1103 | **0.7584** | **0.0889** | **+0.0930** | -0.0045 |
-| `z500` (500hPa > 60 gpm, rate 0.0148) | 0.0221 | **0.3036** | 0.5939 | 0.0147 | -0.0076 | **+0.0140** |
+| `t2m` (Temp > 3°C, rate 0.2283) | **0.5320** | 0.3996 | **0.8259** | **0.1361** | **+0.2274** | +0.0886 |
+| `tp` (Precip > 20mm, rate 0.0564) | **0.5014** | 0.2775 | **0.8962** | **0.0378** | **+0.2890** | +0.0937 |
+| `ws850` (Wind > 5 m/s, rate 0.1115) | **0.3697** | 0.1115 | **0.7944** | **0.0861** | **+0.1310** | -0.0082 |
+| `z500` (500hPa > 60 gpm, rate 0.0146) | 0.1427 | **0.3028** | 0.8211 | 0.0144 | +0.0033 | **+0.1124** |
 
-*2023 Indian Case Studies (Calibrated BustNet):* Cyclone Mocha (`PR-AUC 0.4887`, `Brier 0.0716`), Cyclone Biparjoy (`0.4400`, `0.0804`), Monsoon Peak Jul 2023 (`0.4815`, `0.0743`), Cyclone Michaung (`0.4621`, `0.0552`).
-*ONNX Runtime CPU (`bustnet.onnx`, `53.79 MB`):* `552.1 ms` median vs PyTorch `902.2 ms` (max `|diff| <= 9.54e-06`).
+*2023 Indian Case Studies (Calibrated BustNet V2):* Cyclone Mocha (`PR-AUC 0.5415`, `Brier 0.0649`), Monsoon Peak Jul 2023 (`0.4855`, `0.0750`), Cyclone Michaung (`0.4850`, `0.0536`), Cyclone Biparjoy (`0.4741`, `0.0758`).
+*ONNX Runtime CPU (`bustnet.onnx`, `53.79 MB`):* `657.7 ms` median vs PyTorch `841.3 ms` (`bust` max `|diff| = 1.25e-06`, `error` max `|diff| = 4.86e-05`).
 
 ## SIH Evaluation Criteria
 - **Innovation:** Predicting the *failure* of models rather than predicting the weather itself. Applying XAI (Integrated Gradients) to meteorology.
@@ -127,7 +127,7 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 - **Responsible AI:** Acts as a "human-in-the-loop" warning system. It is not a replacement for official forecasts, but a tool to quantify their reliability.
 
 ## Limitations
-- `z500` upper-tropospheric geopotential busts (`1.48%` base rate) are smoother synoptic features where GEFS ensemble spread outperforms `BustNet` (`PR-AUC 0.3036` vs `0.0221`); `BustNet`'s calibrated skill advantage concentrates in nonlinear surface/convective fields (`tp`, `t2m`, `ws850`).
+- Although V2 boosted `z500` (`1.46%` base rate) from `0.0221` to `0.1427` PR-AUC (`0.8211` AUROC) by training on winter Western Disturbances with inverse-frequency class weighting, smooth 500 hPa planetary wave divergence is still captured best by GEFS ensemble spread (`0.3028` PR-AUC, `0.9683` AUROC); `BustNet`'s strongest skill advantage is in convective/boundary-layer fields (`t2m`, `tp`, `ws850`).
 - Current multi-year training (`2021–2023`) uses NOAA AWS GFSv16 + ARCO-ERA5 (since AWS `noaa-gfs-bdp-pds` begins `2021-01-01`). Dynamic seasonal 90th-percentile thresholds and full Survey of India district polygon shapefiles are on the post-SIH roadmap (current district hub metrics aggregate 32 official coastal/monsoon/Himalayan hub areas).
 
 ## Roadmap

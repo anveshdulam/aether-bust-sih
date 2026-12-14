@@ -198,9 +198,9 @@ $$\mathcal{L}_{\text{total}} = \lambda_{\text{cls}} \mathcal{L}_{\text{BCE}}(Y_{
   * Optimizer: AdamW with OneCycleLR scheduler.
   * Mixed Precision: PyTorch Automatic Mixed Precision (AMP) with `torch.cuda.amp.GradScaler`.
   * Weights & Splits:
-    * `bustnet_real_best.pt`: Trained on Cloud Marimo RTX PRO 6000 (`280.3s`, `torch.bfloat16`, Best Val Loss `0.5845`) across **279 real GFSv16 + GEFS + ARCO-ERA5 cycles** (`Train: 2021-05–2022-07 [172]`, `Val: 2022-08–2022-12 [44]`, `Held-Out Test: 2023-01–2023-12 [63]`).
-    * `calibration.json`: 2-parameter per-variable Platt scaling (`a * logit + b`) fitted on the 2022 validation split.
-    * `bustnet.onnx`: ONNX opset-17 export (`53.79 MB`) verified for parity (`max |diff| <= 9.54e-06`).
+    * `bustnet_real_best.pt` (V2): Trained on Cloud Marimo RTX PRO 6000 (`495.3s`, `torch.bfloat16`, Best Macro Val PR-AUC `0.3772`, Best Val Loss `0.5220`) across **350 real GFSv16 + GEFS + ARCO-ERA5 cycles** (`Train: 2021-04–2022-07 incl. Jan–Feb 2022 Winter WD [230]`, `Val: 2022-08–2022-12 [56]`, `Held-Out Test: 2023-01–2023-12 [64]`).
+    * `calibration.json`: Constrained 2-parameter per-variable Platt scaling (`a * logit + b`, `a in [0.05, 2.5]`) fitted on the 2022 validation split.
+    * `bustnet.onnx`: ONNX opset-17 export (`53.79 MB`) verified for parity (`bust max |diff| = 1.25e-06`).
 
 ---
 
@@ -470,9 +470,9 @@ To ensure scientific honesty and transparency before judges and reviewers, every
 | **7. 10-Day Background Preloading Engine** | **VERIFIED** | [`frontend/src/layout/TopBar.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/layout/TopBar.tsx), [`AttributionPanel.tsx`](file:///d:/anvesh/SIH%20ATHER%20BURST/frontend/src/components/xai/AttributionPanel.tsx) (`prefetchQuery` for leads 1–10) |
 | **8. Real Data Downloader Scripts** | **VERIFIED** | [`scripts/download_real_data.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/download_real_data.py) (Copernicus CDS API + NOAA AWS S3 GFS) |
 | **9. Live Real GFS Runs & Seed Data** | **VERIFIED** | [`scripts/ingest_real_runs.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/scripts/ingest_real_runs.py) (NOAA S3 `gfs_20261209_12z`, `Cyclone Biparjoy`, `Cyclone Mocha` ingested into MongoDB) + `data/mock_*` |
-| **10. Real Multi-Year Trained Weights & Platt Calibration** | **VERIFIED** | `backend/app/ml/weights/bustnet_real_best.pt` (RTX PRO 6000, 279 cycles) + `calibration.json` + `backend/tests/test_phase2.py` |
-| **11. ONNX Export, CPU Serving & Parity** | **VERIFIED** | `python scripts/export_onnx.py` $\to$ `bustnet.onnx` (`53.79 MB`, `max |diff| <= 9.54e-06`) actively served by `InferenceRunner` on CPU |
-| **12. Real Held-Out 2023 Evaluation vs Baselines** | **VERIFIED** | `python scripts/evaluate_model.py` + `eval_2023_report.json` (`tp` PR-AUC `0.4971` vs GEFS `0.2746`, BSS `+0.2863`; `t2m` BSS `+0.1614`; `ws850` BSS `+0.0930`) |
+| **10. Real Multi-Year Trained Weights & Platt Calibration** | **VERIFIED (V2)** | `backend/app/ml/weights/bustnet_real_best.pt` (RTX PRO 6000, 350 cycles incl. Winter WD) + constrained `calibration.json` + `backend/tests/test_phase2.py` |
+| **11. ONNX Export, CPU Serving & Parity** | **VERIFIED** | `python scripts/export_onnx.py` $\to$ `bustnet.onnx` (`53.79 MB`, `bust max |diff| = 1.25e-06`) actively served by `InferenceRunner` on CPU |
+| **12. Real Held-Out 2023 Evaluation vs Baselines** | **VERIFIED (V2, 64 Cycles)** | `eval_2023_report.json`: `t2m` PR-AUC `0.5320` (BSS `+0.2274`), `tp` `0.5014` (`+0.2890`), `ws850` `0.3697` (`+0.1310`), `z500` `0.1427` (AUROC `0.8211`, BSS `+0.0033`) |
 | **13. Dynamic Seasonal 90th-Percentiles $\tau_v(s, y, x)$** | **NOT YET DONE** | *Currently uses fixed operational thresholds ($3^\circ\text{C}, 20\text{ mm}, 60\text{ gpm}, 5\text{ m/s}$). Climatological percentiles planned.* |
 | **14. Cyclone Track & Intensity Attribution** | **NOT YET DONE** | *Currently predicts synoptic atmospheric field errors, not IBTrACS/IMD center-point track error vectors.* |
 | **15. Common Alerting Protocol (CAP-v1.2 XML) Export** | **VERIFIED** | [`backend/app/services/export_service.py`](file:///d:/anvesh/SIH%20ATHER%20BURST/backend/app/services/export_service.py) (`format=cap`) & `backend/tests/test_phase2.py` |

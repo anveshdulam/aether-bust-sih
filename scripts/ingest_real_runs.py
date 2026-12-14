@@ -2,11 +2,12 @@
 into backend/artifacts/, run calibrated BustNet inference, and register them in MongoDB.
 
 Usage:
-    python scripts/ingest_real_runs.py
+    python scripts/ingest_real_runs.py [--recompute] [--latest]
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import datetime
 import shutil
@@ -203,7 +204,28 @@ def fetch_gfs_cycle(init_dt: datetime.datetime, tmp_dir: Path) -> np.ndarray:
     return np.expand_dims(X_phys, axis=0)  # [1, 10, 10, 128, 128]
 
 
-async def ingest_all() -> int:
+def _resolve_latest_s3_cycle() -> tuple[str, datetime.datetime] | None:
+    """Probe NOAA S3 for the most recent complete 10-day 00Z/06Z/12Z/18Z GFS cycle."""
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    for back_hours in range(6, 72, 6):
+        cand = (now_utc - datetime.timedelta(hours=back_hours)).replace(minute=0, second=0, microsecond=0)
+        cand = cand.replace(hour=(cand.hour // 6) * 6)
+        dstr = cand.strftime("%Y%m%d")
+        cyc = f"{cand.hour:02d}"
+        url_f240 = (
+            f"https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{dstr}/{cyc}/atmos/"
+            f"gfs.t{cyc}z.pgrb2.0p25.f240.idx"
+        )
+        try:
+            r = requests.head(url_f240, timeout=10)
+            if r.status_code == 200:
+                return f"gfs_{dstr}_{cyc}z", cand
+        except Exception:
+            continue
+    return None
+
+
+async def ingest_all(recompute: bool = False, include_latest: bool = False) -> int:
     settings = get_settings()
     client = AsyncIOMotorClient(settings.MONGO_URI, serverSelectionTimeoutMS=10000, uuidRepresentation="standard")
     await client.admin.command("ping")
@@ -214,9 +236,15 @@ async def ingest_all() -> int:
     svc.load_model()
     norm_src = BACKEND / "app" / "ml" / "norm_stats.json"
 
+    cycles = list(DEFAULT_CYCLES)
+    if include_latest:
+        latest = _resolve_latest_s3_cycle()
+        if latest and all(rid != latest[0] for rid, _ in cycles):
+            cycles.insert(0, latest)
+
     with tempfile.TemporaryDirectory() as td:
         tmp_dir = Path(td)
-        for run_id, init_dt in DEFAULT_CYCLES:
+        for run_id, init_dt in cycles:
             run_dir = settings.artifacts_path / run_id
             run_dir.mkdir(parents=True, exist_ok=True)
             x_path = run_dir / "X.npy"
@@ -227,7 +255,7 @@ async def ingest_all() -> int:
                 np.save(x_path, X)
             shutil.copyfile(norm_src, run_dir / "norm_stats.json")
 
-            if is_new or not (run_dir / "bust.npy").exists():
+            if is_new or recompute or not (run_dir / "bust.npy").exists():
                 for stale in ("bust.npy", "error.npy", "confidence.npy"):
                     (run_dir / stale).unlink(missing_ok=True)
 
@@ -253,4 +281,8 @@ async def ingest_all() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(ingest_all()))
+    parser = argparse.ArgumentParser(description="Ingest NOAA S3 GFS cycles into AETHER-BUST.")
+    parser.add_argument("--recompute", action="store_true", help="Re-run BustNet inference on cached X.npy cycles.")
+    parser.add_argument("--latest", action="store_true", help="Also probe and ingest the latest NOAA S3 GFS cycle.")
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(ingest_all(recompute=args.recompute, include_latest=args.latest)))

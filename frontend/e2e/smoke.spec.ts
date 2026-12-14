@@ -2,44 +2,38 @@ import { test, expect } from '@playwright/test';
 
 test.describe('AETHER-BUST Operational Console Smoke Test', () => {
   test.beforeEach(async ({ page }) => {
-    // Navigate to the app
     await page.goto('/');
   });
 
-  test('UX-2: Main panels are rendered', async ({ page }) => {
-    // TopBar
-    await expect(page.locator('text=AETHER-BUST')).toBeVisible();
-
-    // Map container (RiskMap renders relative wrapper)
-    const mapContainer = page.locator('.w-full.h-full.relative.bg-inset.overflow-hidden');
-    await expect(mapContainer).toBeVisible();
-
-    // Control rails
-    await expect(page.locator('text=Variable')).toBeVisible();
-    await expect(page.locator('text=Opacity')).toBeVisible();
-
-    // XAI Panel (Phase 5)
-    const xaiPanel = page.locator('#xai-panel');
-    await expect(xaiPanel).toBeVisible();
-    await expect(page.locator('text=Explainability (XAI)')).toBeVisible();
+  test('UX-2: Workstation panels, map domain, and XAI rails render cleanly', async ({ page }) => {
+    await expect(page.getByText('AETHER-BUST')).toBeVisible();
+    await expect(page.getByText('INDIA 0.25°', { exact: true })).toBeVisible();
+    await expect(page.locator('#forecast-run-select')).toBeVisible();
+    await expect(page.getByText('Target Variable')).toBeVisible();
+    await expect(page.getByText('Map Field Layer')).toBeVisible();
+    await expect(page.getByText('Raster Opacity')).toBeVisible();
+    await expect(page.getByText('Telemetry')).toBeVisible();
+    await expect(page.getByText('Explainability (XAI)')).toBeVisible();
   });
 
-  test('UX-3: Scrubber interaction updates lead time', async ({ page }) => {
-    const scrubber = page.locator('#scrubber');
+  test('UX-3: Scrubber pills & slider update forecast lead horizon', async ({ page }) => {
+    const scrubber = page.locator('#lead-time-scrubber');
     await expect(scrubber).toBeVisible();
-    await scrubber.fill('5');
-    
-    // Check if the store lead time updated (UI reflection)
-    await expect(page.locator('text=Day 5').first()).toBeVisible();
+    await page.getByRole('button', { name: 'D5' }).click();
+    await expect(page.getByText('DAY 5', { exact: true })).toBeVisible();
+    await expect(page.getByText('+120h UTC')).toBeVisible();
   });
 
-  test('UX-5: XAI Panel shows drivers', async ({ page }) => {
-    // XAI Panel displays "Select a bust detection region" initially or mock data
-    const xaiPanel = page.locator('#xai-panel');
-    await expect(xaiPanel).toBeVisible();
-    
-    // We already populate mock drivers if selection is true, but for the smoke test
-    // we can just verify the layout doesn't crash
-    await expect(page.locator('text=Explainability (XAI)')).toBeVisible();
+  test('UX-4: Layer switching, Daylight theme toggle, and Analyst drawer work', async ({ page }) => {
+    await page.getByRole('button', { name: /Bust Probability/i }).click();
+    await expect(page.getByText('Layer: p_bust')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Toggle color theme' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.getByRole('button', { name: 'Toggle color theme' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+    await page.getByRole('button', { name: 'Open AETHER Support' }).click();
+    await expect(page.locator('#aether-chat-input')).toBeVisible();
   });
 });
