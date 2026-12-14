@@ -5,7 +5,10 @@ from app.constants import W_CONF, TAU, VAR_CODES
 class MultiTaskBustLoss(nn.Module):
     def __init__(self, alpha=0.75, gamma=2.0, lam_hit=1.0, lam_all=0.1, beta_cls=1.0, beta_reg=0.5):
         super().__init__()
-        self.alpha = alpha
+        if isinstance(alpha, (list, tuple)):
+            self.register_buffer("alpha_vec", torch.tensor(alpha, dtype=torch.float32))
+        else:
+            self.register_buffer("alpha_vec", torch.full((4,), float(alpha), dtype=torch.float32))
         self.gamma = gamma
         self.lam_hit = lam_hit
         self.lam_all = lam_all
@@ -19,11 +22,12 @@ class MultiTaskBustLoss(nn.Module):
         device = Yb_pred.device
         w_v = self.w_v.to(device).view(1, 1, 4, 1, 1)
         tau = self.tau.to(device).view(1, 1, 4, 1, 1)
+        alpha_pos = self.alpha_vec.to(device).view(1, 1, 4, 1, 1)
         
         # 1. Focal BCE
         bce = torch.nn.functional.binary_cross_entropy(Yb_pred, Yb_true, reduction='none')
         p_t = torch.where(Yb_true == 1, Yb_pred, 1 - Yb_pred)
-        alpha_t = torch.where(Yb_true == 1, self.alpha, 1 - self.alpha)
+        alpha_t = torch.where(Yb_true == 1, alpha_pos, 1 - alpha_pos)
         focal_weight = alpha_t * torch.pow(1 - p_t, self.gamma)
         
         l_cls_components = focal_weight * bce
@@ -36,10 +40,10 @@ class MultiTaskBustLoss(nn.Module):
         
         mae = torch.abs(Ye_pred_norm - Ye_true_norm)
         
-        # For hit mask, only where Yb_true == 1. To avoid zero division if no hits, sum and divide by count
+        # For hit mask, only where Yb_true == 1. Clamp hit counts >= 1 to guard sparse batches
         hit_mask = (Yb_true == 1).float()
         hit_counts = hit_mask.sum(dim=(0, 1, 3, 4))
-        mae_hit = (mae * hit_mask).sum(dim=(0, 1, 3, 4)) / (hit_counts + 1e-8)
+        mae_hit = (mae * hit_mask).sum(dim=(0, 1, 3, 4)) / hit_counts.clamp(min=1.0)
         
         mae_all = mae.mean(dim=(0, 1, 3, 4))
         

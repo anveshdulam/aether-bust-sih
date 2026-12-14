@@ -78,6 +78,7 @@ def _(mo, shutil, subprocess, sys):
     import xarray as xr
     import zarr
     from scipy.interpolate import RegularGridInterpolator
+    from scipy.optimize import minimize as scipy_minimize
     from sklearn.linear_model import LogisticRegression
     from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
@@ -112,6 +113,7 @@ def _(mo, shutil, subprocess, sys):
         np,
         requests,
         roc_auc_score,
+        scipy_minimize,
         torch,
         xr,
         zarr,
@@ -136,7 +138,7 @@ def _(Path, mo, os):
         label="Copernicus CDS API Key (or set CDSAPI_KEY env var)",
         full_width=True,
     )
-    epochs_ui = mo.ui.slider(start=5, stop=60, step=5, value=25, label="Training Epochs")
+    epochs_ui = mo.ui.slider(start=5, stop=60, step=5, value=30, label="Training Epochs")
     batch_size_ui = mo.ui.dropdown(
         options=["4", "8", "16", "32"],
         value="16",
@@ -351,7 +353,10 @@ def _(F, nn, np, torch):
     class MultiTaskBustLoss(nn.Module):
         def __init__(self, alpha=0.75, gamma=2.0, lam_hit=1.0, lam_all=0.1, beta_cls=1.0, beta_reg=0.5):
             super().__init__()
-            self.alpha = alpha
+            if isinstance(alpha, (list, tuple)):
+                self.register_buffer("alpha_vec", torch.tensor(alpha, dtype=torch.float32))
+            else:
+                self.register_buffer("alpha_vec", torch.full((V,), float(alpha), dtype=torch.float32))
             self.gamma = gamma
             self.lam_hit = lam_hit
             self.lam_all = lam_all
@@ -364,16 +369,17 @@ def _(F, nn, np, torch):
             dev = yb_pred.device
             w_v = self.w_v.to(dev).view(1, 1, V, 1, 1)
             tau = self.tau.to(dev).view(1, 1, V, 1, 1)
+            alpha_pos = self.alpha_vec.to(dev).view(1, 1, V, 1, 1)
 
             yb_c = yb_pred.float().clamp(1e-6, 1.0 - 1e-6)
             bce = F.binary_cross_entropy(yb_c, yb_true.float(), reduction="none")
             p_t = torch.where(yb_true == 1, yb_c, 1.0 - yb_c)
-            alpha_t = torch.where(yb_true == 1, self.alpha, 1.0 - self.alpha)
+            alpha_t = torch.where(yb_true == 1, alpha_pos, 1.0 - alpha_pos)
             l_cls_v = (alpha_t * torch.pow(1.0 - p_t, self.gamma) * bce).mean(dim=(0, 1, 3, 4))
 
             mae = torch.abs(ye_pred.float() / tau - ye_true.float() / tau)
             hit_mask = (yb_true == 1).float()
-            mae_hit = (mae * hit_mask).sum(dim=(0, 1, 3, 4)) / (hit_mask.sum(dim=(0, 1, 3, 4)) + 1e-8)
+            mae_hit = (mae * hit_mask).sum(dim=(0, 1, 3, 4)) / hit_mask.sum(dim=(0, 1, 3, 4)).clamp(min=1.0)
             mae_all = mae.mean(dim=(0, 1, 3, 4))
             l_reg_v = self.lam_hit * mae_hit + self.lam_all * mae_all
 
@@ -444,22 +450,24 @@ def _(datetime):
                 },
             }
 
-        # Default: Focused Extreme Cyclones + Monsoon + Western Disturbances (2021-2023 GFS v16, ~220 cycles)
+        # Default V2: Full-Season Extreme Corpus (Winter WD z500 troughs + Pre-Monsoon + Monsoon + Cyclones)
         train_dates = (
-            _range_dates("2021-05-12", "2021-05-28")   # Cyclones Tauktae + Yaas
+            _range_dates("2021-04-10", "2021-04-20")   # Pre-Monsoon WD & Heatwave
+            + _range_dates("2021-05-12", "2021-05-28") # Cyclones Tauktae + Yaas
             + _range_dates("2021-06-20", "2021-08-31") # Peak Monsoon 2021
             + _range_dates("2021-09-22", "2021-10-05") # Cyclones Gulab + Shaheen
             + _range_dates("2021-12-01", "2021-12-10") # Cyclone Jawad / Winter trough
+            + _range_dates("2022-01-05", "2022-02-20") # Winter Western Disturbances (z500 troughs)
             + _range_dates("2022-05-04", "2022-05-14") # Cyclone Asani
             + _range_dates("2022-06-15", "2022-07-31") # Peak Monsoon 2022
         )
         val_dates = (
             _range_dates("2022-08-15", "2022-09-10")   # Late Monsoon 2022 (15d purge after July)
             + _range_dates("2022-10-20", "2022-10-28") # Cyclone Sitrang
-            + _range_dates("2022-12-04", "2022-12-12") # Cyclone Mandous
+            + _range_dates("2022-12-01", "2022-12-20") # Cyclone Mandous + Dec troughs (16d purge before Jan 15)
         )
         test_dates = (
-            _range_dates("2023-01-15", "2023-01-25")   # Winter Western Disturbance (30d+ purge after Mandous)
+            _range_dates("2023-01-15", "2023-01-25")   # Winter Western Disturbance (16d+ purge after Dec 20)
             + _range_dates("2023-05-05", "2023-05-15") # Cyclone Mocha
             + _range_dates("2023-06-05", "2023-06-16") # Cyclone Biparjoy
             + _range_dates("2023-07-05", "2023-07-25") # Monsoon North-India floods
@@ -1102,8 +1110,13 @@ def _(
                 _val_ds, batch_size=_bs, shuffle=False, num_workers=0, pin_memory=(_device.type == "cuda")
             )
 
+            _base_rates = staging_summary.get("base_rates", {})
+            _alpha_vec = [
+                float(np.clip(1.0 - float(_base_rates.get(_v, 0.15)), 0.72, 0.96))
+                for _v in VAR_CODES
+            ]
             _model = BustNet().to(_device)
-            _criterion = MultiTaskBustLoss()
+            _criterion = MultiTaskBustLoss(alpha=_alpha_vec)
             _opt = torch.optim.AdamW(_model.parameters(), lr=_lr, weight_decay=1e-4)
             _sched = torch.optim.lr_scheduler.OneCycleLR(
                 _opt, max_lr=_lr, total_steps=max(1, _epochs * len(_train_loader)), pct_start=0.15
@@ -1114,6 +1127,7 @@ def _(
             _weights_dir.mkdir(parents=True, exist_ok=True)
             _best_ckpt = _weights_dir / "bustnet_real_best.pt"
 
+            _best_val_score = -1.0
             _best_val_loss = float("inf")
             _history = []
             _t0 = time.perf_counter()
@@ -1159,21 +1173,27 @@ def _(
                     _p_cat = np.concatenate(_all_p, axis=0)
                     _y_cat = np.concatenate(_all_y, axis=0)
 
-                    # Mean PR-AUC across 4 target variables
+                    # Macro PR-AUC across all 4 target variables (keeps rare z500 active)
                     _pr_list = []
+                    _pr_by_var = {}
                     _br_list = []
-                    for _vi in range(len(VAR_CODES)):
+                    for _vi, _vname in enumerate(VAR_CODES):
                         _yt = _y_cat[:, :, _vi].ravel()
                         _yp = _p_cat[:, :, _vi].ravel()
                         if _yt.sum() > 0 and _yt.sum() < _yt.size:
-                            _pr_list.append(float(average_precision_score(_yt, _yp)))
+                            _v_pr = float(average_precision_score(_yt, _yp))
+                            _pr_list.append(_v_pr)
+                            _pr_by_var[_vname] = round(_v_pr, 4)
+                        else:
+                            _pr_by_var[_vname] = 0.0
                         _br_list.append(float(brier_score_loss(_yt, _yp)))
 
                     _mean_pr = float(np.mean(_pr_list)) if _pr_list else 0.0
                     _mean_br = float(np.mean(_br_list))
 
-                    if _va_avg < _best_val_loss:
-                        _best_val_loss = _va_avg
+                    _best_val_loss = min(_best_val_loss, _va_avg)
+                    if _mean_pr > _best_val_score:
+                        _best_val_score = _mean_pr
                         # Save bare state_dict matching InferenceRunner.load()
                         torch.save(_model.state_dict(), _best_ckpt)
 
@@ -1183,15 +1203,24 @@ def _(
                             "train_loss": round(_tr_avg, 4),
                             "val_loss": round(_va_avg, 4),
                             "val_pr_auc": round(_mean_pr, 4),
+                            "pr_t2m": _pr_by_var.get("t2m", 0.0),
+                            "pr_tp": _pr_by_var.get("tp", 0.0),
+                            "pr_z500": _pr_by_var.get("z500", 0.0),
+                            "pr_ws850": _pr_by_var.get("ws850", 0.0),
                             "val_brier": round(_mean_br, 4),
                         }
                     )
-                    _pbar.update(increment=1, subtitle=f"Ep {_ep}/{_epochs} | Val Loss {_va_avg:.4f} | PR-AUC {_mean_pr:.4f}")
+                    _pbar.update(
+                        increment=1,
+                        subtitle=f"Ep {_ep}/{_epochs} | PR-AUC {_mean_pr:.4f} (z500 {_pr_by_var.get('z500', 0.0):.3f})",
+                    )
 
             _elapsed = time.perf_counter() - _t0
             train_report = {
                 "best_ckpt": str(_best_ckpt),
+                "best_val_pr_auc": _best_val_score,
                 "best_val_loss": _best_val_loss,
+                "alpha_vec": _alpha_vec,
                 "elapsed_sec": _elapsed,
                 "amp_dtype": str(_amp_dtype),
                 "history": _history,
@@ -1201,7 +1230,7 @@ def _(
             _train_view = mo.vstack(
                 [
                     mo.md(
-                        f"### Training Complete in `{_elapsed:.1f}s` (`{_amp_dtype}`)\nBest Val Loss: `{_best_val_loss:.4f}` | Saved checkpoint: `{_best_ckpt}`"
+                        f"### Training Complete in `{_elapsed:.1f}s` (`{_amp_dtype}`)\nBest Macro Val PR-AUC: `{_best_val_score:.4f}` | Best Val Loss: `{_best_val_loss:.4f}` | `alpha_v`: `{[round(x, 3) for x in _alpha_vec]}`"
                     ),
                     mo.ui.table(_history),
                 ]
@@ -1242,6 +1271,7 @@ def _(
     mo,
     np,
     roc_auc_score,
+    scipy_minimize,
     staging_summary,
     torch,
     work_dir_ui,
@@ -1288,21 +1318,31 @@ def _(
             _vp, _vyb, _, _vspr, _ = _run_split(_val_dirs)
             _tp, _tyb, _tye, _tspr, _tdates = _run_split(_test_dirs)
 
-            # 1. Per-variable Platt Scaling (a * logit + b) fit on 2022 Val
-            # Compensates for focal loss alpha=0.75 positive-class logit shift
+            # 1. Constrained Per-Variable Platt Scaling (a * logit + b, a >= 0.05) fit on 2022 Val
+            # Guarantees monotonicity (never inverts probabilities on rare targets) and dampens extreme tail overconfidence
             _platt_params = {}
             _tp_cal = np.empty_like(_tp)
             for _vi, _vname in enumerate(VAR_CODES):
-                _p_v = np.clip(_vp[:, :, _vi].ravel(), 1e-6, 1.0 - 1e-6).astype(np.float32)
-                _y_v = _vyb[:, :, _vi].ravel().astype(np.int32)
-                _logits_v = np.log(_p_v / (1.0 - _p_v)).reshape(-1, 1)
+                _p_v = np.clip(_vp[:, :, _vi].ravel(), 1e-6, 1.0 - 1e-6).astype(np.float64)
+                _y_v = _vyb[:, :, _vi].ravel().astype(np.float64)
+                _logits_v = np.log(_p_v / (1.0 - _p_v))
 
-                _cal_lr = LogisticRegression(C=10.0, max_iter=200)
                 if 0 < _y_v.sum() < _y_v.size:
-                    # Stride by 8 for fast fit over millions of pixels (~1M samples)
-                    _cal_lr.fit(_logits_v[::8], _y_v[::8])
-                    _a = float(_cal_lr.coef_[0][0])
-                    _b = float(_cal_lr.intercept_[0])
+                    _lg_sub = _logits_v[::8]
+                    _y_sub = _y_v[::8]
+
+                    def _platt_obj(_ab, _x=_lg_sub, _y=_y_sub):
+                        _z = np.clip(_ab[0] * _x + _ab[1], -30.0, 30.0)
+                        _loss = np.mean(np.logaddexp(0.0, _z) - _y * _z)
+                        return _loss + 1e-3 * (_ab[0] - 1.0) ** 2
+
+                    _res = scipy_minimize(
+                        _platt_obj,
+                        x0=np.array([1.0, 0.0]),
+                        bounds=[(0.05, 2.5), (-8.0, 2.0)],
+                        method="L-BFGS-B",
+                    )
+                    _a, _b = float(_res.x[0]), float(_res.x[1])
                 else:
                     _a, _b = 1.0, 0.0
                 _platt_params[_vname] = {"a": round(_a, 4), "b": round(_b, 4)}
