@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { apiClient } from './client';
 import {
@@ -18,7 +18,29 @@ export const useRuns = () => {
     queryFn: async () => {
       const res = await apiClient.get<{ items: ForecastRunSummary[] }>('/forecast-runs');
       return res.data.items;
-    }
+    },
+    refetchInterval: 60_000,
+  });
+};
+
+export interface SyncLatestGfsResponse {
+  run_id: string;
+  init_time: string;
+  status: 'synced' | 'already_current';
+  mean_confidence: number;
+  detections: number | null;
+}
+
+export const useSyncLatestGfs = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await apiClient.post<SyncLatestGfsResponse>('/forecast-runs/sync-latest');
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['runs'] });
+    },
   });
 };
 

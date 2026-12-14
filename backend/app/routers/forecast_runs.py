@@ -5,6 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.db import client as db_client
 from app.models import ForecastRunDetail, ForecastRunSummary, Page
+from app.services.gfs_ingest_service import sync_latest_gfs
 from app.services.run_service import RunService, get_run_service
 
 router = APIRouter(prefix="/forecast-runs", tags=["forecast-runs"])
@@ -71,3 +72,17 @@ def _detail_fields(doc: dict) -> dict:
     out = {k: doc[k] for k in keys if k in doc}
     out.setdefault("norm_stats_ref", "")
     return out
+
+
+@router.post("/sync-latest", summary="Fetch newest complete NOAA S3 GFS cycle")
+async def sync_latest_run(
+    recompute: bool = False,
+    svc: RunService = Depends(get_run_service),
+) -> dict:
+    db = db_client.get_db()
+    if db is not None and not await db_client.ping():
+        db = None
+    try:
+        return await sync_latest_gfs(svc, db, svc.settings, recompute=recompute)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

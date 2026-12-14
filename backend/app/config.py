@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     GEMINI_MODEL_PRO: str = "gemini-1.5-pro"
     GEMINI_MODEL_FAST: str = "gemini-1.5-flash"
 
+    # Live NOAA S3 GFS Auto-Sync
+    AUTO_SYNC_GFS: bool = True
+    AUTO_SYNC_INTERVAL_HOURS: float = Field(default=6.0, ge=0.25)
+
     @field_validator("CORS_ORIGINS")
     @classmethod
     def _strip_origins(cls, v: str) -> str:

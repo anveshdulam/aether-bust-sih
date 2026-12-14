@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -59,10 +60,40 @@ async def lifespan(app: FastAPI):
     await run_in_threadpool(svc.load_model)
     await run_in_threadpool(svc.warmup)
 
+    sync_task: asyncio.Task | None = None
+    if settings.AUTO_SYNC_GFS:
+        sync_task = asyncio.create_task(
+            _gfs_auto_sync_loop(svc, db if mongo_up else None, settings)
+        )
+
     try:
         yield
     finally:
+        if sync_task is not None:
+            sync_task.cancel()
+            try:
+                await sync_task
+            except asyncio.CancelledError:
+                pass
         await db_client.close()
+
+
+async def _gfs_auto_sync_loop(svc: RunService, db, settings: Settings) -> None:
+    """Poll NOAA AWS S3 for the newest 10-day GFS cycle on startup and every interval."""
+    from app.services.gfs_ingest_service import sync_latest_gfs
+
+    interval_s = max(900.0, float(settings.AUTO_SYNC_INTERVAL_HOURS) * 3600.0)
+    await asyncio.sleep(3.0)
+    while True:
+        try:
+            active_db = db if (db is not None and await db_client.ping()) else None
+            res = await sync_latest_gfs(svc, active_db, settings, recompute=False)
+            logger.info("Auto-sync GFS status=%s run_id=%s", res.get("status"), res.get("run_id"))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Auto-sync GFS skipped/failed: %s", exc)
+        await asyncio.sleep(interval_s)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

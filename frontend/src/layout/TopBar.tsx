@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
-import { useHealth, useRuns, useBustDetections } from '../api/queries';
+import { useHealth, useRuns, useBustDetections, useSyncLatestGfs } from '../api/queries';
 import { StatusDot } from '../components/common/StatusDot';
-import { Download, HelpCircle, X, Keyboard, Sun, Moon, MessageSquare } from 'lucide-react';
+import { Download, HelpCircle, X, Keyboard, Sun, Moon, MessageSquare, RefreshCw } from 'lucide-react';
 import { FlyToInterpolator } from '@deck.gl/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
@@ -20,6 +20,8 @@ export const TopBar: React.FC = () => {
 
   const { data: health } = useHealth();
   const { data: runs } = useRuns();
+  const syncGfs = useSyncLatestGfs();
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const {
     runId,
     setRunId,
@@ -97,8 +99,23 @@ export const TopBar: React.FC = () => {
     a.remove();
   };
 
+  const handleSyncLatest = async () => {
+    try {
+      const res = await syncGfs.mutateAsync();
+      setRunId(res.run_id);
+      setSyncNotice(res.status === 'synced' ? `Synced ${res.run_id}` : 'Up to date');
+      window.setTimeout(() => setSyncNotice(null), 4000);
+    } catch {
+      setSyncNotice('NOAA S3 unreachable');
+      window.setTimeout(() => setSyncNotice(null), 4000);
+    }
+  };
+
+const parseUtcDate = (iso: string) =>
+  new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(iso) ? iso : `${iso}Z`);
+
   const validTime = activeRun
-    ? new Date(new Date(activeRun.init_time).getTime() + leadTime * 24 * 60 * 60 * 1000)
+    ? new Date(parseUtcDate(activeRun.init_time).getTime() + leadTime * 24 * 60 * 60 * 1000)
     : new Date();
 
   const latencyLabel = health?.latency_ms ? `${health.latency_ms}ms` : 'API';
@@ -124,12 +141,12 @@ export const TopBar: React.FC = () => {
             <select
               id="forecast-run-select"
               name="runId"
-              className="bg-bg-inset border border-border rounded text-xs font-mono text-text-primary outline-none focus:ring-1 focus:ring-accent py-1 px-2 h-7 max-w-[180px] truncate"
+              className="bg-bg-inset border border-border rounded text-xs font-mono text-text-primary outline-none focus:ring-1 focus:ring-accent py-1 px-2 h-7 max-w-[164px] truncate"
               value={runId || ''}
               onChange={(e) => setRunId(e.target.value)}
             >
               {runs?.map((r) => {
-                const dt = new Date(r.init_time);
+                const dt = parseUtcDate(r.init_time);
                 const fmt = `${dt.toLocaleString('en-GB', {
                   day: '2-digit',
                   month: 'short',
@@ -145,6 +162,17 @@ export const TopBar: React.FC = () => {
               })}
               {!runs && <option>Loading runs...</option>}
             </select>
+            <button
+              type="button"
+              onClick={handleSyncLatest}
+              disabled={syncGfs.isPending}
+              className="h-7 px-2 rounded border border-border bg-bg-inset hover:bg-bg-raised hover:border-border-strong text-[10px] font-mono uppercase tracking-wider text-text-muted hover:text-text-primary flex items-center gap-1 shrink-0 transition-colors disabled:opacity-60"
+              title={syncNotice || 'Fetch newest 10-day GFS forecast cycle from NOAA S3'}
+              aria-label="Sync latest NOAA GFS forecast"
+            >
+              <RefreshCw size={12} className={syncGfs.isPending ? 'animate-spin text-accent' : ''} />
+              <span className="hidden lg:inline">{syncGfs.isPending ? 'Syncing' : syncNotice || 'Sync'}</span>
+            </button>
             <div
               className={`px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider font-semibold whitespace-nowrap shrink-0 ${
                 activeRun?.source_model === 'GFS'
