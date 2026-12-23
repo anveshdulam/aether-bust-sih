@@ -33,11 +33,13 @@ from app.services.export_service import clamp_bbox, clamp_lat, clamp_lon, clamp_
 
 CACHE_MAXSIZE = 8  # TRD 5.7
 
-# Integrated Gradients is a serving-path cost: every extra step is another full
-# forward+backward over a [1,10,10,128,128] tensor. Two steps keeps the
-# attribution ordering stable while holding the endpoint inside a request budget;
-# results are cached per (run, variable, lead, cell) so a repeat read is free.
-API_IG_STEPS = 2
+# Integrated Gradients serving steps (raised from 2 to 8 for better Riemann
+# stability while keeping cached single-cell CPU requests bounded).
+API_IG_STEPS = 8
+
+
+class ExplainabilityUnavailableError(RuntimeError):
+    """Raised when XAI is requested without a verified trained BustNet checkpoint."""
 
 # Region half-width, in grid cells, used to pool Grad-CAM / IG around a queried point.
 ATTRIBUTION_REGION_RADIUS = 8
@@ -411,8 +413,16 @@ class RunService:
     # -- XAI ---------------------------------------------------------------
 
     def attribution(self, run_id: str, variable: str, lead_time: int, lat: float, lon: float) -> dict:
+        if not self.runner.is_loaded:
+            if self.runner.lifecycle.value == "NOT_INITIALIZED":
+                self.load_model()
+        if not self.runner.is_loaded or not self.runner.checkpoint_verified or self.runner.prediction_source != "TRAINED_BUSTNET":
+            raise ExplainabilityUnavailableError(
+                "Explainability unavailable: verified trained BustNet checkpoint is not loaded."
+            )
+
         i, j = lat_index(lat), lon_index(lon)
-        key = (run_id, variable, int(lead_time), i, j)
+        key = (run_id, variable, int(lead_time), i, j, self.runner.weights_sha256)
         cached = self._attributions.get(key)
         if cached is not None:
             return cached
@@ -425,15 +435,13 @@ class RunService:
         self.runner.ensure_inputs(run_id)
         X = np.load(self.runner.run_dir(run_id) / "X.npy").astype(np.float32)
         X = self.runner.normalize(X, norm_stats_path=self.runner.run_dir(run_id) / "norm_stats.json")
-        X_t = torch.as_tensor(X)
+        model = self.runner.model
+        device = next(model.parameters()).device
+        X_t = torch.as_tensor(X, dtype=torch.float32, device=device)
 
         region = np.zeros((H, W), dtype=np.float32)
         r = ATTRIBUTION_REGION_RADIUS
         region[max(0, i - r) : min(H, i + r + 1), max(0, j - r) : min(W, j + r + 1)] = 1.0
-
-        if self.runner.model is None:
-            self.load_model()
-        model = self.runner.model
 
         cam = gradcam(model, X_t, v=v, t=t, region_mask=region)
         drivers_raw = integrated_gradients(

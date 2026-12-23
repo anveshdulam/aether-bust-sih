@@ -8,8 +8,19 @@ from app.constants import CHANNEL_CODES, C, H, W
 # sample retains the full U-Net activation stack for all 10 lead times. These
 # defaults keep the Riemann approximation meaningful while holding one sample in
 # memory at a time.
+# Integrated Gradients baseline note: normalized zero represents each channel's
+# configured normalization mean (norm_stats.json MU), NOT necessarily a seasonal
+# climatological atmospheric state. Attributions measure model input sensitivity,
+# NOT physical meteorological causality.
 IG_N_STEPS = 8
 IG_INTERNAL_BATCH_SIZE = 1
+
+
+def _model_device(model) -> torch.device:
+    try:
+        return next(model.parameters()).device
+    except StopIteration:
+        return torch.device("cpu")
 
 
 def _as_mask(region_mask, like):
@@ -30,7 +41,8 @@ def gradcam(model, X, v, t, region_mask=None):
     Returns: [128, 128] float32 array in [0, 1]
     """
     model.eval()
-    X = X.detach().clone().requires_grad_(True)
+    device = _model_device(model)
+    X = X.to(device=device, dtype=torch.float32).detach().clone().requires_grad_(True)
 
     # The decoder runs once per lead time, so hooks fire T times per forward
     # pass. Key the captured tensors by call index and grab the grad off the
@@ -84,6 +96,8 @@ def integrated_gradients(model, X, v, t, region_mask, n_steps=IG_N_STEPS):
     L1-normalised so that sum(score) == 1.
     """
     model.eval()
+    device = _model_device(model)
+    X = X.to(device=device, dtype=torch.float32)
     mask = _as_mask(region_mask, X)
     denom = mask.sum().clamp(min=1.0)
 
@@ -92,7 +106,8 @@ def integrated_gradients(model, X, v, t, region_mask, n_steps=IG_N_STEPS):
         return ((Yb[:, t, v] * mask).sum(dim=(1, 2)) / denom).unsqueeze(1)
 
     ig = IntegratedGradients(wrapper_func)
-    baseline = torch.zeros_like(X)  # normalised 0 == climatology
+    # Normalized 0 = configured normalization mean (MU), not seasonal climatology.
+    baseline = torch.zeros_like(X, device=device)
     attr = ig.attribute(
         X,
         baselines=baseline,
@@ -134,15 +149,20 @@ def integrated_gradients(model, X, v, t, region_mask, n_steps=IG_N_STEPS):
     return drivers
 
 def narrative(d, var_name, region_label, drivers):
+    """Non-causal model-attribution summary of top contributing input channels."""
     d1 = drivers[0]
     d2 = drivers[1]
-    
-    synoptic_clause = "Anomalous large-scale flow is associated with elevated forecast uncertainty."
-    if d1["code"] == "z500_anom" and d1["sign"] == "+":
-        synoptic_clause = "A reinforced mid-tropospheric ridge is associated with elevated model divergence."
+
+    feature_note = "These input features contributed most strongly to the model's predicted risk relative to the normalization-mean baseline; attribution does not prove physical causality."
+    if d1["code"] == "z500_anom":
+        feature_note = "z500_anom (fixed offset z500 - 5820 m) contributed most strongly to the model's predicted risk; this reflects model sensitivity, not physical causality."
     elif d1["code"] == "cape":
-        synoptic_clause = "Elevated convective instability is associated with precipitation-timing uncertainty."
+        feature_note = "CAPE contributed most strongly to the model's predicted risk; this reflects model sensitivity, not physical causality."
     elif d1["code"] == "shear_850_250":
-        synoptic_clause = "Strong deep-layer shear is associated with rapid synoptic evolution and forecast spread."
-        
-    return f"Day {d} bust risk for {var_name} over {region_label} is associated primarily with {d1['code']} ({int(d1['score']*100)}%, {d1['sign']}) and {d2['code']} ({int(d2['score']*100)}%, {d2['sign']}). {synoptic_clause}"
+        feature_note = "Deep-layer shear (850-250 hPa) contributed most strongly to the model's predicted risk; this reflects model sensitivity, not physical causality."
+
+    return (
+        f"Day {d} model-predicted bust risk for {var_name} over {region_label} was most sensitive to "
+        f"{d1['code']} ({int(d1['score']*100)}%, {d1['sign']}) and {d2['code']} ({int(d2['score']*100)}%, {d2['sign']}). "
+        f"{feature_note}"
+    )
