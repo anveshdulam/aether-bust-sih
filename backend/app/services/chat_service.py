@@ -5,12 +5,16 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel
 
+import numpy as np
+
 from app.config import get_settings
-from app.services.run_service import RunService, bbox_to_slices, grid_stats
+from app.services.run_service import ExplainabilityUnavailableError, RunService, bbox_to_slices, grid_stats
 from app.services import chat_tools
 from app.constants import VAR_CODES
 
 SYSTEM_PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "aether_system.md"
+EXPLAINABILITY_MIN_PROB = 0.15
+HIGH_RISK_CELL_THRESHOLD = 0.50
 
 class ChatAgent:
     def __init__(self, svc: RunService, client: genai.Client):
@@ -20,16 +24,41 @@ class ChatAgent:
         
         with open(SYSTEM_PROMPT_PATH, "r", encoding="utf-8") as f:
             self.system_prompt_template = f.read()
-            
-    def _get_provenance(self, run_id: str) -> str:
+
+    def _provenance_dict(self, run_id: str) -> dict:
         doc = self.svc.run_document(run_id) if hasattr(self.svc, "run_document") else {}
-        source = doc.get("source_model", "SYNTHETIC")
-        cal = " with Platt calibration" if getattr(self.svc.runner, "calibrator", None) and self.svc.runner.calibrator.is_active else ""
-        if "real" in self.settings.MODEL_WEIGHTS_PATH and source == "GFS":
-            return f"Real NOAA GFSv16 operational cycle evaluated by trained BustNet (2021-2023 GFSv16 + ARCO-ERA5{cal})."
-        if "real" in self.settings.MODEL_WEIGHTS_PATH:
-            return f"Synthetic demo input grid evaluated by trained BustNet (2021-2023 GFSv16 + ARCO-ERA5{cal})."
-        return "Synthetic generated data with untrained model weights."
+        st = self.svc.runner.status_dict() if hasattr(self.svc.runner, "status_dict") else {}
+        return {
+            "run_id": run_id,
+            "data_source": doc.get("source_model", "SYNTHETIC"),
+            "data_manifest_verified": bool(doc.get("data_manifest_verified", False)),
+            "init_time": doc.get("init_time").isoformat() if hasattr(doc.get("init_time"), "isoformat") else str(doc.get("init_time", "unavailable")),
+            "model_loaded": bool(st.get("model_loaded", False)),
+            "model_lifecycle": st.get("lifecycle", "UNKNOWN"),
+            "checkpoint_verified": bool(st.get("checkpoint_verified", False)),
+            "model_sha256": st.get("weights_sha256"),
+            "calibration_loaded": bool(st.get("calibration_loaded", False)),
+            "prediction_source": st.get("prediction_source", "MODEL_UNAVAILABLE"),
+        }
+
+    def _get_provenance(self, run_id: str) -> str:
+        p = self._provenance_dict(run_id)
+        cal = "with Platt calibration" if p["calibration_loaded"] else "without Platt calibration"
+        data_label = (
+            f"Verified NOAA GFS cycle ({p['init_time']})"
+            if p["data_manifest_verified"] and p["data_source"] == "GFS"
+            else f"SYNTHETIC/unverified input ({p['run_id']})"
+        )
+        if p["model_loaded"] and p["checkpoint_verified"]:
+            sha_short = (p["model_sha256"] or "")[:12]
+            return (
+                f"{data_label} evaluated by verified trained BustNet "
+                f"(sha256={sha_short}, {cal}, lifecycle={p['model_lifecycle']})."
+            )
+        return (
+            f"{data_label}; trained BustNet checkpoint is NOT loaded "
+            f"(lifecycle={p['model_lifecycle']}, prediction_source={p['prediction_source']})."
+        )
 
     def build_system_prompt(self, run_id: str) -> str:
         provenance = self._get_provenance(run_id)
@@ -41,7 +70,8 @@ class ChatAgent:
             "grid": doc["grid"],
             "lead_times": doc["n_lead_times"],
             "variables": doc["variables"],
-            "provenance": self._get_provenance(run_id)
+            "provenance": self._get_provenance(run_id),
+            "runtime_provenance": self._provenance_dict(run_id),
         }
 
     def _get_hotspots(self, run_id: str, day: int, top_k: int, threshold: float) -> list:
@@ -61,49 +91,145 @@ class ChatAgent:
     def _get_region_stats(self, run_id: str, day: int, bbox: list[float]) -> dict:
         rows, cols = bbox_to_slices(bbox)
         res = self.svc.get_result(run_id)
-        
-        # Max probability across all variables for that day in the region
-        max_prob = 0.0
-        for v in range(len(VAR_CODES)):
-            p = res.bust[day - 1, v][rows, cols]
-            if p.size > 0:
-                max_prob = max(max_prob, float(p.max()))
-                
-        return {"max_bust_probability": max_prob}
+        t_idx = max(0, min(int(day) - 1, res.bust.shape[0] - 1))
+
+        prob_slice = np.asarray(res.bust[t_idx, :, rows, cols], dtype=np.float32)
+        err_slice = np.abs(np.asarray(res.error[t_idx, :, rows, cols], dtype=np.float32))
+        if prob_slice.size == 0:
+            return {
+                "day": int(day),
+                "bbox": list(bbox),
+                "mean_bust_probability": 0.0,
+                "max_bust_probability": 0.0,
+                "p95_bust_probability": 0.0,
+                "predicted_error_mean": 0.0,
+                "predicted_error_max": 0.0,
+                "high_risk_cell_count": 0,
+                "by_variable": {},
+            }
+
+        by_var = {}
+        for vi, vc in enumerate(VAR_CODES):
+            pv = prob_slice[vi]
+            ev = err_slice[vi]
+            by_var[vc] = {
+                "mean_bust_probability": round(float(pv.mean()), 4),
+                "max_bust_probability": round(float(pv.max()), 4),
+                "p95_bust_probability": round(float(np.percentile(pv, 95)), 4),
+                "predicted_error_mean": round(float(ev.mean()), 4),
+                "predicted_error_max": round(float(ev.max()), 4),
+                "high_risk_cell_count": int((pv >= HIGH_RISK_CELL_THRESHOLD).sum()),
+            }
+
+        p_max_cell = np.max(prob_slice, axis=0)
+        return {
+            "day": int(day),
+            "bbox": list(bbox),
+            "mean_bust_probability": round(float(prob_slice.mean()), 4),
+            "max_bust_probability": round(float(prob_slice.max()), 4),
+            "p95_bust_probability": round(float(np.percentile(prob_slice, 95)), 4),
+            "predicted_error_mean": round(float(err_slice.mean()), 4),
+            "predicted_error_max": round(float(err_slice.max()), 4),
+            "high_risk_cell_count": int((p_max_cell >= HIGH_RISK_CELL_THRESHOLD).sum()),
+            "by_variable": by_var,
+        }
 
     def _get_attribution(self, run_id: str, lat: float, lon: float, day: int) -> dict:
         from app.services.run_service import lat_index, lon_index
-        from app.constants import VAR_CODES
-        
+
         res = self.svc.get_result(run_id)
         i, j = lat_index(lat), lon_index(lon)
-        
-        best_var = "z500"
+        t_idx = max(0, min(int(day) - 1, res.bust.shape[0] - 1))
+
+        best_var = VAR_CODES[0]
         best_prob = -1.0
-        
-        # Find the variable with the highest bust probability at this cell
         for v_idx, var_code in enumerate(VAR_CODES):
-            p = float(res.bust[day - 1, v_idx, i, j])
+            p = float(res.bust[t_idx, v_idx, i, j])
             if p > best_prob:
                 best_prob = p
                 best_var = var_code
-                
-        attr = self.svc.attribution(run_id, best_var, day, lat, lon)
-        
-        # Return a concise summary for the LLM context to avoid context overload
+
+        if best_prob < EXPLAINABILITY_MIN_PROB:
+            return {
+                "available": False,
+                "target_variable": best_var,
+                "bust_probability": round(best_prob, 4),
+                "threshold": EXPLAINABILITY_MIN_PROB,
+                "reason": "No sufficiently significant bust prediction at this location and lead day.",
+            }
+
+        try:
+            attr = self.svc.attribution(run_id, best_var, day, lat, lon)
+        except ExplainabilityUnavailableError as exc:
+            return {
+                "available": False,
+                "target_variable": best_var,
+                "bust_probability": round(best_prob, 4),
+                "reason": str(exc),
+            }
+
         return {
+            "available": True,
             "target_variable": best_var,
-            "bust_probability": best_prob,
+            "bust_probability": round(best_prob, 4),
             "top_drivers": [
                 {"variable": d["channel_name"], "score": d["score"], "sign": d["sign"]}
-                for d in attr["drivers"][:3]  # Only top 3 to keep it concise
+                for d in attr["drivers"][:3]
             ],
-            "narrative": attr["narrative"]
+            "narrative": attr["narrative"],
         }
 
     def _compare_days(self, run_id: str, day_a: int, day_b: int, bbox: list[float] = None) -> dict:
-        # Simplified comparison
-        return {"trend": "Risk increases slightly" if day_b > day_a else "Risk decreases"}
+        res = self.svc.get_result(run_id)
+        ta = max(0, min(int(day_a) - 1, res.bust.shape[0] - 1))
+        tb = max(0, min(int(day_b) - 1, res.bust.shape[0] - 1))
+        if bbox is not None:
+            rows, cols = bbox_to_slices(bbox)
+            pa = np.asarray(res.bust[ta, :, rows, cols], dtype=np.float32)
+            pb = np.asarray(res.bust[tb, :, rows, cols], dtype=np.float32)
+        else:
+            pa = np.asarray(res.bust[ta], dtype=np.float32)
+            pb = np.asarray(res.bust[tb], dtype=np.float32)
+
+        mean_a = float(pa.mean()) if pa.size else 0.0
+        mean_b = float(pb.mean()) if pb.size else 0.0
+        max_a = float(pa.max()) if pa.size else 0.0
+        max_b = float(pb.max()) if pb.size else 0.0
+        delta_mean = mean_b - mean_a
+        delta_max = max_b - max_a
+
+        if delta_mean > 0.005:
+            trend = "increasing"
+        elif delta_mean < -0.005:
+            trend = "decreasing"
+        else:
+            trend = "unchanged"
+
+        by_var = {}
+        for vi, vc in enumerate(VAR_CODES):
+            va_m = float(pa[vi].mean()) if pa[vi].size else 0.0
+            vb_m = float(pb[vi].mean()) if pb[vi].size else 0.0
+            by_var[vc] = {
+                "day_a_mean": round(va_m, 4),
+                "day_b_mean": round(vb_m, 4),
+                "delta_mean": round(vb_m - va_m, 4),
+                "delta_max": round(float(pb[vi].max() - pa[vi].max()), 4) if pa[vi].size else 0.0,
+            }
+
+        return {
+            "run_id": run_id,
+            "day_a": int(day_a),
+            "day_b": int(day_b),
+            "bbox": list(bbox) if bbox is not None else None,
+            "day_a_mean": round(mean_a, 4),
+            "day_b_mean": round(mean_b, 4),
+            "day_a_max": round(max_a, 4),
+            "day_b_max": round(max_b, 4),
+            "delta_mean": round(delta_mean, 4),
+            "delta_max": round(delta_max, 4),
+            "trend": trend,
+            "by_variable": by_var,
+        }
 
     async def stream_chat(self, message: str, history: list, ui_snapshot: dict):
         run_id = ui_snapshot.get("run_id") or self.svc.default_run_id()
