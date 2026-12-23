@@ -28,8 +28,7 @@
 | **Canonical feature & target schemas** | Implemented | `backend/app/ml/feature_schema.json` (`c10_v1`, `z500_anom` = `z500_offset_5820`), `target_schema.json` (`v4_gfs_era5_v1`, GFS-vs-ERA5 framing) |
 | **Phase 4 evaluation & stratified Platt protocol** | Implemented | `backend/app/ml/evaluation.py`, `scripts/evaluate_model.py` (fixed train-ref BSS, per-var/lead reliability + ECE, block bootstrap CIs, regression & op metrics) |
 | **Safe checkpoint loading & release verification** | Implemented | `weights_only=True`, `strict=True`, `MODEL_EXPECTED_SHA256`, `scripts/verify_model_artifacts.py` (`5/5` V2 files verified locally; `.pt`/`.onnx` gitignored) |
-| **BustNet V2 real-data checkpoint & 2023 eval** | Reported / Frozen Baseline | `eval_2023_report.json` (`350` cycles: `230/56/64`); Cloud Molab `train_history.json` & `manifest.json` were not exported locally; 3 Platt params hit `a=2.5` bound |
-| **BustNet V3 GPU retraining & recalibration** | Planned / Pending GPU Run | Pipeline & exports ready in `scripts/marimo_real_training.py` + `remediation/v3_training_runbook.md` (not yet executed on Cloud Molab GPU) |
+| **BustNet V3 real-data checkpoint, history & manifest** | Implemented & Verified | Trained on Cloud Molab RTX PRO 6000 (`607dae9`, `361` ready cycles: `229/36/32/64`, `5` rejected S3/GRIB failures); full `train_history.json` & `manifest.json` tracked in `remediation/v3_release/`; frozen V2 archived in `remediation/v2_baseline/` |
 | **Live NOAA S3 GFS auto-sync (`12Z` policy)** | Implemented | `backend/app/services/gfs_ingest_service.py` writes verifiable `run_manifest.json`; `RESTRICT_TO_TRAINED_CYCLE_HOUR=true` |
 | **Inference lifecycle, run registry & cache hashing** | Implemented | `ModelLifecycle` enum, manifest-driven `default_run_id()`, `p_bust` vs `no_bust_score`, hash-keyed `inference_meta.json`, `/health` provenance |
 | **Explainability (Grad-CAM & Integrated Gradients)** | Implemented | Strictly gated to verified checkpoints (HTTP `503` otherwise), device-matched CPU/CUDA tensors, `API_IG_STEPS=8`, non-causal wording |
@@ -123,16 +122,18 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 | `/api/v1/export` | `GET` | Download layers as GeoJSON, GeoTIFF, NetCDF4, or OASIS `CAP-v1.2 XML` (`format=cap`) |
 | `/api/v1/chat` | `POST` | Stream responses from the AETHER AI Chatbot |
 
-## Evaluation Results (Held-Out 2023 Real GFSv16 + GEFS + ERA5, 64 Cycles — BustNet V2)
-| Variable | BustNet (Cal.) PR-AUC | GEFS Spread PR-AUC | BustNet (Cal.) AUROC | BustNet (Cal.) Brier | BustNet (Cal.) BSS | GEFS Spread BSS |
-|---|---|---|---|---|---|---|
-| `t2m` (Temp > 3°C, rate 0.2283) | **0.5320** | 0.3996 | **0.8259** | **0.1361** | **+0.2274** | +0.0886 |
-| `tp` (Precip > 20mm, rate 0.0564) | **0.5014** | 0.2775 | **0.8962** | **0.0378** | **+0.2890** | +0.0937 |
-| `ws850` (Wind > 5 m/s, rate 0.1115) | **0.3697** | 0.1115 | **0.7944** | **0.0861** | **+0.1310** | -0.0082 |
-| `z500` (500hPa > 60 gpm, rate 0.0146) | 0.1427 | **0.3028** | 0.8211 | 0.0144 | +0.0033 | **+0.1124** |
+## Evaluation Results (Held-Out 2023 Real GFSv16 + GEFS + ERA5, 64 Cycles — BustNet V3 Active Release)
+| Variable | BustNet V3 (Cal.) PR-AUC | GEFS Spread PR-AUC | BustNet V3 AUROC | BustNet V3 Brier | BustNet V3 BSS (train-ref) | GEFS Spread BSS | Per-Var ECE |
+|---|---|---|---|---|---|---|---|
+| `t2m` (Temp > 3 K, rate 0.2283) | **0.5305** | 0.3996 | **0.8279** | **0.1361** | **+0.2275** | +0.0390 | 0.0409 |
+| `tp` (Precip > 20 mm/24h, rate 0.0564) | **0.4989** | 0.2775 | **0.8966** | **0.0389** | **+0.2687** | +0.0713 | 0.0166 |
+| `ws850` (Wind > 5 m/s, rate 0.1115) | **0.3920** | 0.1115 | **0.7942** | **0.0869** | **+0.1247** | n/a | 0.0373 |
+| `z500` (500hPa > 60 gpm, rate 0.0146) | 0.0976 | **0.3028** | 0.8309 | 0.0142 | +0.0185 | **+0.1255** | 0.0057 |
 
-*2023 Indian Case Studies (Calibrated BustNet V2):* Cyclone Mocha (`PR-AUC 0.5415`, `Brier 0.0649`), Monsoon Peak Jul 2023 (`0.4855`, `0.0750`), Cyclone Michaung (`0.4850`, `0.0536`), Cyclone Biparjoy (`0.4741`, `0.0758`).
-*ONNX Runtime CPU (`bustnet.onnx`, `53.79 MB`):* `657.7 ms` median vs PyTorch `841.3 ms` (`bust` max `|diff| = 1.25e-06`, `error` max `|diff| = 4.86e-05`).
+*V3 Regression MAE / RMSE / Bias:* `t2m` `1.36 K / 1.86 K / +0.68`, `tp` `4.40 mm / 10.87 mm / -1.82`, `z500` `10.10 gpm / 16.33 gpm / -9.51`, `ws850` `1.77 m/s / 2.43 m/s / +0.37`.
+*2023 Indian Case Studies (Calibrated BustNet V3):* Cyclone Mocha (`PR-AUC 0.5208`, `Brier 0.0668`), Monsoon Peak Jul 2023 (`0.5030`, `0.0749`), Cyclone Michaung (`0.4824`, `0.0535`), Cyclone Biparjoy (`0.4704`, `0.0769`).
+*ONNX Runtime CPU (`bustnet.onnx`, `53.79 MB`):* `633.8 ms` median vs PyTorch `877.3 ms` (`bust` max `|diff| = 1.25e-06`, `error` max `|diff| = 3.53e-05`).
+*Full V3 evidence:* `remediation/v3_release/{train_history.json,manifest.json}` and `remediation/model_release/model_card.md`. (Frozen V2 archived in `remediation/v2_baseline/`.)
 
 ## SIH Evaluation Criteria
 - **Innovation:** Predicting the *failure* of models rather than predicting the weather itself. Applying XAI (Integrated Gradients) to meteorology.
@@ -143,8 +144,8 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 
 ## Limitations
 - **Target Framing:** Models predict **GFS-vs-ERA5 verification discrepancies** (reanalysis reference, not exact point-station ground truth).
-- **Frozen V2 Findings:** Three of four V2 Platt scale parameters (`t2m`, `tp`, `ws850`) hit the upper optimization bound `a=2.5`, and Cloud Molab `train_history.json` / `manifest.json` were not exported locally. Both are addressed in the V3 pipeline (`scripts/marimo_real_training.py`) pending the Cloud Molab GPU run.
-- **Z500 Weakness:** Although V2 improved `z500` (`1.46%` base rate) to `0.1427` PR-AUC (`0.8211` AUROC, `BSS +0.0033`), smooth 500 hPa planetary wave divergence is still captured best by GEFS spread (`0.3028` PR-AUC, `0.9683` AUROC, `BSS +0.1124`).
+- **Platt Upper-Bound Hits:** On the dedicated 32-cycle V3 calibration split, `t2m` (`wide=2.5273`), `tp` (`wide=2.5773`), and `ws850` (`wide=2.9925`) hit `a=2.5` (all converged `PGTOL`); `z500` (`a=2.1777`) stayed interior.
+- **Z500 Weakness:** On rare 500 hPa height busts (`1.46%` base rate), BustNet V3 (`PR-AUC 0.0976`, `AUROC 0.8309`, `BSS +0.0185`) still underperforms GEFS spread (`PR-AUC 0.3028`, `AUROC 0.9683`, `BSS +0.1255`) and emits 0 alerts at `p >= 0.50`.
 - **Channel Semantics & Cycle Policy:** `z500_anom` is currently a fixed offset (`z500 - 5820.0`, semantic name `z500_offset_5820`), not a seasonal climatological anomaly. Live sync is restricted to `12Z` cycles to match training.
 - **Resolution & Coverage:** Ten daily lead steps over India `0.25°` (`128x128`) grid; 32 regional hub aggregations rather than official Survey of India district polygons.
 - **Explainability:** Integrated Gradients and Grad-CAM report **model input sensitivity**, not physical meteorological causality.

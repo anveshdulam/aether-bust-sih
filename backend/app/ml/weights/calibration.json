@@ -2,19 +2,77 @@
   "platt_params": {
     "t2m": {
       "a": 2.5,
-      "b": -1.3087
+      "b": -1.4085
     },
     "tp": {
       "a": 2.5,
-      "b": -2.8986
+      "b": -3.2533
     },
     "z500": {
-      "a": 1.6797,
-      "b": -4.3449
+      "a": 2.1777,
+      "b": -3.7629
     },
     "ws850": {
       "a": 2.5,
-      "b": -2.3945
+      "b": -2.5894
+    }
+  },
+  "diagnostics": {
+    "sampling": "stratified_by_cycle_and_lead_day",
+    "seed": 42,
+    "variables": {
+      "t2m": {
+        "sample_count": 200000,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 8,
+        "a_hit_upper_bound": true,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.5273,
+          "b": -1.4162,
+          "optimizer_success": true
+        }
+      },
+      "tp": {
+        "sample_count": 200000,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 9,
+        "a_hit_upper_bound": true,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.5773,
+          "b": -3.27,
+          "optimizer_success": true
+        }
+      },
+      "z500": {
+        "sample_count": 200000,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 11,
+        "a_hit_upper_bound": false,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.1777,
+          "b": -3.7629,
+          "optimizer_success": true
+        }
+      },
+      "ws850": {
+        "sample_count": 200000,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 9,
+        "a_hit_upper_bound": true,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.9925,
+          "b": -2.6292,
+          "optimizer_success": true
+        }
+      }
     }
   }
 }
