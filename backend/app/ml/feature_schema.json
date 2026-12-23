@@ -1,0 +1,114 @@
+{
+  "schema_version": "c10_v1",
+  "domain": {
+    "lat_min": 6.0,
+    "lat_max": 37.75,
+    "lon_min": 68.0,
+    "lon_max": 99.75,
+    "resolution_deg": 0.25,
+    "height": 128,
+    "width": 128,
+    "memory_orientation": "south_up",
+    "api_orientation": "north_up"
+  },
+  "temporal": {
+    "lead_days": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "lead_hours": [24, 48, 72, 96, 120, 144, 168, 192, 216, 240],
+    "trained_init_cycle_hour_utc": 12,
+    "valid_time_rule": "init_time_utc + lead_day * 24h"
+  },
+  "normalization_file": "backend/app/ml/norm_stats.json",
+  "channels": [
+    {
+      "index": 0,
+      "code": "t2m",
+      "semantic_name": "2m_air_temperature",
+      "grib_source": "TMP:2 m above ground",
+      "units": "K",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 1,
+      "code": "tp",
+      "semantic_name": "24h_accumulated_precipitation",
+      "grib_source": "APCP:surface (deaccumulated from 0-24d cumulative)",
+      "units": "mm/24h",
+      "transform": "log1p_then_zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 2,
+      "code": "z500",
+      "semantic_name": "500hpa_geopotential_height",
+      "grib_source": "HGT:500 mb",
+      "units": "gpm",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 3,
+      "code": "u850",
+      "semantic_name": "850hpa_zonal_wind",
+      "grib_source": "UGRD:850 mb",
+      "units": "m/s",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 4,
+      "code": "v850",
+      "semantic_name": "850hpa_meridional_wind",
+      "grib_source": "VGRD:850 mb",
+      "units": "m/s",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 5,
+      "code": "ws850",
+      "semantic_name": "850hpa_wind_speed_derived",
+      "grib_source": "derived: sqrt(u850^2 + v850^2)",
+      "units": "m/s",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 6,
+      "code": "cape",
+      "semantic_name": "surface_cape",
+      "grib_source": "CAPE:surface",
+      "units": "J/kg",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 7,
+      "code": "mslp",
+      "semantic_name": "mean_sea_level_pressure",
+      "grib_source": "PRMSL:mean sea level (Pa -> hPa)",
+      "units": "hPa",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    },
+    {
+      "index": 8,
+      "code": "z500_anom",
+      "semantic_name": "z500_offset_5820",
+      "grib_source": "derived: z500 - 5820.0 (fixed reference offset, NOT seasonal climatological anomaly)",
+      "units": "gpm",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle",
+      "note": "Legacy wire key 'z500_anom' preserved for V2/MongoDB enum compatibility; represents fixed offset z500 - 5820.0 gpm, not a DOY/lat/lon climatological anomaly."
+    },
+    {
+      "index": 9,
+      "code": "shear_850_250",
+      "semantic_name": "deep_layer_bulk_wind_shear_850_250",
+      "grib_source": "derived: sqrt((u250 - u850)^2 + (v250 - v850)^2)",
+      "units": "m/s",
+      "transform": "zscore",
+      "missingness_policy": "reject_cycle"
+    }
+  ]
+}

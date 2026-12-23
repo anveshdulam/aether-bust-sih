@@ -1,0 +1,52 @@
+{
+  "schema_version": "v4_gfs_era5_v1",
+  "verification_reference": "ERA5_REANALYSIS_0P25DEG",
+  "target_framing": "GFS-vs-ERA5 verification discrepancy (not exact point-station ground truth)",
+  "error_definitions": {
+    "signed_error": "forecast - verification",
+    "absolute_error": "abs(forecast - verification)",
+    "bust_indicator": "I(abs(forecast - verification) > threshold)"
+  },
+  "targets": [
+    {
+      "index": 0,
+      "code": "t2m",
+      "forecast_input_channel_index": 0,
+      "units": "K (diff == C)",
+      "primary_threshold": 3.0,
+      "sensitivity_thresholds": [2.0, 3.0, 4.0],
+      "confidence_weight": 0.25,
+      "era5_variable": "2m_temperature (instantaneous at valid UTC hour)"
+    },
+    {
+      "index": 1,
+      "code": "tp",
+      "forecast_input_channel_index": 1,
+      "units": "mm/24h",
+      "primary_threshold": 20.0,
+      "sensitivity_thresholds": [10.0, 20.0, 35.0],
+      "confidence_weight": 0.35,
+      "era5_variable": "total_precipitation (sum of 24 hourly steps ending valid UTC hour, m -> mm)"
+    },
+    {
+      "index": 2,
+      "code": "z500",
+      "forecast_input_channel_index": 2,
+      "units": "gpm",
+      "primary_threshold": 60.0,
+      "sensitivity_thresholds": [40.0, 60.0, 80.0],
+      "confidence_weight": 0.25,
+      "era5_variable": "geopotential@500hPa / 9.80665 (instantaneous at valid UTC hour)"
+    },
+    {
+      "index": 3,
+      "code": "ws850",
+      "forecast_input_channel_index": 5,
+      "units": "m/s",
+      "primary_threshold": 5.0,
+      "sensitivity_thresholds": [3.5, 5.0, 7.0],
+      "confidence_weight": 0.15,
+      "era5_variable": "sqrt(u_component_of_wind@850hPa^2 + v_component_of_wind@850hPa^2)"
+    }
+  ]
+}
