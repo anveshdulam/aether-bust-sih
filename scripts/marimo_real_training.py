@@ -426,21 +426,22 @@ def _(datetime):
         return out
 
     def build_split_calendar(scope: str):
-        """Returns {'train': [...], 'val': [...], 'test': [...], 'case_studies': {...}}."""
+        """Returns strict 4-way temporally purged splits: train, val, calibration, test."""
         if scope == "smoke":
             return {
                 "train": _range_dates("2023-01-01", "2023-01-02"),
                 "val": _range_dates("2023-01-13", "2023-01-13"),
-                "test": _range_dates("2023-01-24", "2023-01-25"),
-                "case_studies": {"Jan2023_Sample": ("2023-01-24", "2023-01-25")},
+                "calibration": _range_dates("2023-01-24", "2023-01-24"),
+                "test": _range_dates("2023-02-04", "2023-02-05"),
+                "case_studies": {"Feb2023_Sample": ("2023-02-04", "2023-02-05")},
             }
 
         if scope == "full":
-            # NOAA GFS S3 archive starts 2021-01-01; GFS v16 operational physics started 2021-03-22.
-            # Train: 2021-04-01 .. 2022-07-31 | Val: 2022-08-15 .. 2022-12-20 | Test: 2023-01-15 .. 2023-12-20
+            # Strict 4-way temporal splits with >= 14 day purge gaps between every adjacent window.
             return {
                 "train": _range_dates("2021-04-01", "2022-07-31"),
-                "val": _range_dates("2022-08-15", "2022-12-20"),
+                "val": _range_dates("2022-08-15", "2022-10-31"),
+                "calibration": _range_dates("2022-11-15", "2022-12-20"),
                 "test": _range_dates("2023-01-15", "2023-12-20"),
                 "case_studies": {
                     "Cyclone_Mocha_2023": ("2023-05-05", "2023-05-15"),
@@ -450,7 +451,7 @@ def _(datetime):
                 },
             }
 
-        # Default V2: Full-Season Extreme Corpus (Winter WD z500 troughs + Pre-Monsoon + Monsoon + Cyclones)
+        # Default V3: Full-Season Extreme Corpus with explicit 4-way split + >= 15d purge gaps
         train_dates = (
             _range_dates("2021-04-10", "2021-04-20")   # Pre-Monsoon WD & Heatwave
             + _range_dates("2021-05-12", "2021-05-28") # Cyclones Tauktae + Yaas
@@ -462,12 +463,14 @@ def _(datetime):
             + _range_dates("2022-06-15", "2022-07-31") # Peak Monsoon 2022
         )
         val_dates = (
-            _range_dates("2022-08-15", "2022-09-10")   # Late Monsoon 2022 (15d purge after July)
+            _range_dates("2022-08-15", "2022-09-10")   # Late Monsoon 2022 (15d purge after July 31)
             + _range_dates("2022-10-20", "2022-10-28") # Cyclone Sitrang
-            + _range_dates("2022-12-01", "2022-12-20") # Cyclone Mandous + Dec troughs (16d purge before Jan 15)
+        )
+        calibration_dates = (
+            _range_dates("2022-11-15", "2022-12-20")   # 18d purge after Oct 28; Cyclone Mandous + Dec troughs
         )
         test_dates = (
-            _range_dates("2023-01-15", "2023-01-25")   # Winter Western Disturbance (16d+ purge after Dec 20)
+            _range_dates("2023-01-15", "2023-01-25")   # Winter WD (26d purge after Dec 20)
             + _range_dates("2023-05-05", "2023-05-15") # Cyclone Mocha
             + _range_dates("2023-06-05", "2023-06-16") # Cyclone Biparjoy
             + _range_dates("2023-07-05", "2023-07-25") # Monsoon North-India floods
@@ -476,6 +479,7 @@ def _(datetime):
         return {
             "train": train_dates,
             "val": val_dates,
+            "calibration": calibration_dates,
             "test": test_dates,
             "case_studies": {
                 "Cyclone_Mocha_2023": ("2023-05-05", "2023-05-15"),
@@ -1032,49 +1036,115 @@ def _(
         return np.stack(days, axis=0)
 
     def stage_real_corpus(split_cal: dict, work_dir: Path, cds_key: str, progress_cb=None) -> dict:
-        """Downloads & builds real GFS + GEFS + ARCO-ERA5 cycle tensors on disk."""
+        """Downloads, validates, and atomically writes real 4-way GFS + GEFS + ARCO-ERA5 tensors."""
+        import hashlib
+        import shutil as _shutil
+        import tempfile as _tempfile
+
         del cds_key  # Zero-queue ARCO-ERA5 requires no Copernicus key
+        PREPROC_VER = "v3.0"
+        FEAT_VER = "c10_v1"
+        TGT_VER = "v4_gfs_era5_v1"
+        SPLITS = ("train", "val", "calibration", "test")
+
+        # Validate non-empty, disjoint, >= 10d temporally purged splits before downloading anything.
+        for _s in SPLITS:
+            if not split_cal.get(_s):
+                raise RuntimeError(f"Required split '{_s}' is empty; silent substitution is forbidden.")
+        _ordered = sorted(
+            [(min(split_cal[s]), max(split_cal[s]), s) for s in SPLITS], key=lambda it: it[0]
+        )
+        for _i in range(len(_ordered) - 1):
+            _gap = (_ordered[_i + 1][0] - _ordered[_i][1]).days
+            if _gap <= T:
+                raise RuntimeError(
+                    f"Temporal purge gap violation {_ordered[_i][2]} -> {_ordered[_i + 1][2]}: {_gap}d <= {T}d"
+                )
+
+        def _sha256(p: Path) -> str:
+            h = hashlib.sha256()
+            with open(p, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+
+        def _cache_valid(cdir: Path) -> bool:
+            mf = cdir / "cycle_manifest.json"
+            if not mf.is_file():
+                return False
+            try:
+                meta = json.loads(mf.read_text(encoding="utf-8"))
+                if (
+                    meta.get("preprocessing_version") != PREPROC_VER
+                    or meta.get("feature_schema_version") != FEAT_VER
+                    or meta.get("target_schema_version") != TGT_VER
+                ):
+                    return False
+                req_shapes = {
+                    "X.npy": (T, C, H, W),
+                    "Yb_true.npy": (T, V, H, W),
+                    "Ye_true.npy": (T, V, H, W),
+                    "Y_truth.npy": (T, V, H, W),
+                }
+                for fn, shp in req_shapes.items():
+                    fp = cdir / fn
+                    if not fp.is_file():
+                        return False
+                    arr = np.load(fp)
+                    if arr.dtype != np.float32 or tuple(arr.shape) != shp or not np.isfinite(arr).all():
+                        return False
+                    if meta.get("files", {}).get(fn, {}).get("sha256") != _sha256(fp):
+                        return False
+                return True
+            except Exception:
+                return False
+
         era5_cache_dir = work_dir / "era5_daily_cache"
         tmp_dir = work_dir / "tmp_grib"
         proc_dir = work_dir / "processed_corpus"
         proc_dir.mkdir(parents=True, exist_ok=True)
 
-        all_dates = split_cal["train"] + split_cal["val"] + split_cal["test"]
+        all_dates = [d for s in SPLITS for d in split_cal[s]]
         _build_era5_daily_cache(all_dates, era5_cache_dir)
 
-        manifest = {"splits": {"train": [], "val": [], "test": []}, "failed": [], "base_rates": {}}
+        manifest = {
+            "preprocessing_version": PREPROC_VER,
+            "feature_schema_version": FEAT_VER,
+            "target_schema_version": TGT_VER,
+            "cycle_hour": 12,
+            "splits": {s: [] for s in SPLITS},
+            "failed": [],
+            "split_base_rates": {},
+        }
         tau_vec = np.array([TAU[v] for v in VAR_CODES], dtype=np.float32).reshape(1, V, 1, 1)
 
         total = len(all_dates)
         done = 0
-        pos_counts = np.zeros(V, dtype=np.float64)
-        tot_counts = 0
 
-        for split_name in ("train", "val", "test"):
+        for split_name in SPLITS:
             split_dir = proc_dir / split_name
             split_dir.mkdir(parents=True, exist_ok=True)
+            pos_counts = np.zeros(V, dtype=np.float64)
+            tot_counts = 0
+
             for init_d in split_cal[split_name]:
                 dstr = init_d.strftime("%Y%m%d")
                 cdir = split_dir / f"real_{dstr}"
-                x_f = cdir / "X.npy"
-                yb_f = cdir / "Yb_true.npy"
-                ye_f = cdir / "Ye_true.npy"
-                spr_f = cdir / "gefs_spread.npy"
 
-                if x_f.exists() and yb_f.exists() and ye_f.exists():
-                    yb_loaded = np.load(yb_f)
+                if _cache_valid(cdir):
+                    yb_loaded = np.load(cdir / "Yb_true.npy")
                     pos_counts += yb_loaded.sum(axis=(0, 2, 3))
                     tot_counts += yb_loaded.shape[0] * yb_loaded.shape[2] * yb_loaded.shape[3]
                     manifest["splits"][split_name].append(str(cdir))
                     done += 1
                     if progress_cb:
-                        progress_cb(done, total, f"{split_name}/{dstr} (cached)")
+                        progress_cb(done, total, f"{split_name}/{dstr} (validated cache)")
                     continue
 
                 try:
                     X_phys = _fetch_gfs_cycle(init_d, tmp_dir)
                     if X_phys is None:
-                        manifest["failed"].append(f"{dstr}: GFS missing")
+                        manifest["failed"].append(f"{dstr}: GFS missing or incomplete")
                         done += 1
                         continue
                     Y_truth = _extract_era5_truth(init_d, era5_cache_dir)
@@ -1082,16 +1152,53 @@ def _(
                     Ye = np.abs(F_targets - Y_truth).astype(np.float32)
                     Yb = (Ye > tau_vec).astype(np.float32)
 
-                    cdir.mkdir(parents=True, exist_ok=True)
-                    np.save(x_f, X_phys)
-                    np.save(yb_f, Yb)
-                    np.save(ye_f, Ye)
-                    np.save(cdir / "Y_truth.npy", Y_truth)
-
-                    if split_name in ("val", "test"):
+                    arrays_to_save = {
+                        "X.npy": X_phys,
+                        "Yb_true.npy": Yb,
+                        "Ye_true.npy": Ye,
+                        "Y_truth.npy": Y_truth,
+                    }
+                    if split_name in ("val", "calibration", "test"):
                         gefs_spr = _fetch_gefs_spread_cycle(init_d, tmp_dir)
                         if gefs_spr is not None:
-                            np.save(spr_f, gefs_spr)
+                            arrays_to_save["gefs_spread.npy"] = gefs_spr
+
+                    stage_tmp = Path(_tempfile.mkdtemp(prefix=f".tmp_{dstr}_", dir=str(split_dir)))
+                    try:
+                        files_meta = {}
+                        for fn, arr in arrays_to_save.items():
+                            a32 = np.asarray(arr, dtype=np.float32)
+                            fp = stage_tmp / fn
+                            np.save(fp, a32)
+                            files_meta[fn] = {
+                                "shape": list(a32.shape),
+                                "dtype": str(a32.dtype),
+                                "sha256": _sha256(fp),
+                                "finite_fraction": float(np.isfinite(a32).mean()),
+                            }
+                        c_manifest = {
+                            "cycle_id": f"real_{dstr}",
+                            "source": "NOAA_GFS_12Z_ARCO_ERA5",
+                            "init_time_utc": f"{init_d.isoformat()}T12:00:00Z",
+                            "valid_dates_utc": [
+                                (init_d + datetime.timedelta(days=k)).isoformat() for k in range(1, T + 1)
+                            ],
+                            "split": split_name,
+                            "preprocessing_version": PREPROC_VER,
+                            "feature_schema_version": FEAT_VER,
+                            "target_schema_version": TGT_VER,
+                            "files": files_meta,
+                            "validation_status": "VALIDATED",
+                        }
+                        (stage_tmp / "cycle_manifest.json").write_text(
+                            json.dumps(c_manifest, indent=2), encoding="utf-8"
+                        )
+                        if cdir.exists():
+                            _shutil.rmtree(cdir)
+                        os.replace(stage_tmp, cdir)
+                    except Exception:
+                        _shutil.rmtree(stage_tmp, ignore_errors=True)
+                        raise
 
                     pos_counts += Yb.sum(axis=(0, 2, 3))
                     tot_counts += Yb.shape[0] * Yb.shape[2] * Yb.shape[3]
@@ -1103,10 +1210,15 @@ def _(
                 if progress_cb:
                     progress_cb(done, total, f"{split_name}/{dstr}")
 
-        if tot_counts > 0:
-            manifest["base_rates"] = {
-                VAR_CODES[i]: float(pos_counts[i] / tot_counts) for i in range(V)
-            }
+            if tot_counts > 0:
+                manifest["split_base_rates"][split_name] = {
+                    VAR_CODES[i]: float(pos_counts[i] / tot_counts) for i in range(V)
+                }
+
+        for _s in SPLITS:
+            if not manifest["splits"][_s]:
+                raise RuntimeError(f"Staging produced zero valid cycles for required split '{_s}'.")
+
         manifest_path = proc_dir / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return manifest
@@ -1128,7 +1240,7 @@ def _(
     staging_summary = None
     if btn_stage_data.value:
         _cal = build_split_calendar(corpus_mode_ui.value)
-        _total_cycles = len(_cal["train"]) + len(_cal["val"]) + len(_cal["test"])
+        _total_cycles = sum(len(_cal[_s]) for _s in ("train", "val", "calibration", "test"))
         with mo.status.progress_bar(total=_total_cycles, title="Staging Real GFS + GEFS + ERA5") as _bar:
             def _cb(_done, _tot, _msg):
                 _bar.update(increment=1, subtitle=_msg)
@@ -1142,10 +1254,10 @@ def _(
         _counts = {k: len(v) for k, v in staging_summary["splits"].items()}
         _out = mo.md(
             f"""
-            ### Dataset Staging Complete
-            - **Ready Cycles:** Train `{_counts['train']}` | Val `{_counts['val']}` | Held-Out Test `{_counts['test']}`
+            ### Dataset Staging Complete (4-Way Split, Zero Leakage)
+            - **Ready Cycles:** Train `{_counts['train']}` | Val `{_counts['val']}` | Calibration `{_counts['calibration']}` | Held-Out Test `{_counts['test']}`
             - **Failed / Unavailable:** `{len(staging_summary['failed'])}`
-            - **Measured Empirical Bust Base Rates:** `{staging_summary['base_rates']}`
+            - **Train-Only Base Rates:** `{staging_summary['split_base_rates']['train']}`
             """
         )
     else:
@@ -1154,9 +1266,10 @@ def _(
             import json as _json
             staging_summary = _json.loads(_manifest_file.read_text(encoding="utf-8"))
             _counts = {k: len(v) for k, v in staging_summary["splits"].items()}
+            _br = staging_summary.get("split_base_rates", {}).get("train", {})
             _out = mo.callout(
                 mo.md(
-                    f"Loaded cached corpus manifest: Train `{_counts['train']}` | Val `{_counts['val']}` | Test `{_counts['test']}` | Base Rates `{staging_summary['base_rates']}`"
+                    f"Loaded cached corpus manifest: Train `{_counts.get('train', 0)}` | Val `{_counts.get('val', 0)}` | Calibration `{_counts.get('calibration', 0)}` | Test `{_counts.get('test', 0)}` | Train Base Rates `{_br}`"
                 ),
                 kind="info",
             )
@@ -1227,8 +1340,11 @@ def _(
             _epochs = int(epochs_ui.value)
             _lr = float(lr_ui.value)
 
-            _train_ds = _RealNpyDataset(staging_summary["splits"]["train"])
-            _val_dirs = staging_summary["splits"]["val"] or staging_summary["splits"]["train"][-2:]
+            _train_dirs = staging_summary["splits"].get("train") or []
+            _val_dirs = staging_summary["splits"].get("val") or []
+            if not _train_dirs or not _val_dirs:
+                raise RuntimeError("Missing required train or val split; silent substitution is forbidden.")
+            _train_ds = _RealNpyDataset(_train_dirs)
             _val_ds = _RealNpyDataset(_val_dirs)
 
             _train_loader = torch.utils.data.DataLoader(
@@ -1238,9 +1354,10 @@ def _(
                 _val_ds, batch_size=_bs, shuffle=False, num_workers=0, pin_memory=(_device.type == "cuda")
             )
 
-            _base_rates = staging_summary.get("base_rates", {})
+            # Strictly train-only class weights (test/val/calibration labels never used).
+            _train_rates = staging_summary["split_base_rates"]["train"]
             _alpha_vec = [
-                float(np.clip(1.0 - float(_base_rates.get(_v, 0.15)), 0.72, 0.96))
+                float(np.clip(1.0 - float(_train_rates[_v]), 0.72, 0.96))
                 for _v in VAR_CODES
             ]
             _model = BustNet().to(_device)
@@ -1440,10 +1557,12 @@ def _(
                     spr_l.append(np.load(spr_path).astype(np.float32) if spr_path.exists() else None)
                 return np.stack(probs_l), np.stack(yb_l), np.stack(ye_l), spr_l, dates_l
 
-            _val_dirs = staging_summary["splits"]["val"] or staging_summary["splits"]["train"][-2:]
-            _test_dirs = staging_summary["splits"]["test"] or _val_dirs
+            _cal_dirs = staging_summary["splits"].get("calibration") or []
+            _test_dirs = staging_summary["splits"].get("test") or []
+            if not _cal_dirs or not _test_dirs:
+                raise RuntimeError("Missing required calibration or test split; silent substitution is forbidden.")
 
-            _vp, _vyb, _, _vspr, _ = _run_split(_val_dirs)
+            _vp, _vyb, _, _vspr, _ = _run_split(_cal_dirs)
             _tp, _tyb, _tye, _tspr, _tdates = _run_split(_test_dirs)
 
             # 1. Constrained Per-Variable Platt Scaling (a * logit + b, a >= 0.05) fit on 2022 Val
@@ -1479,9 +1598,8 @@ def _(
                 _lg = np.log(_p_t / (1.0 - _p_t))
                 _tp_cal[:, :, _vi] = 1.0 / (1.0 + np.exp(-(_a * _lg + _b)))
 
-            # 2. Compute Baselines on Held-Out 2023
-            # (a) Climatology: constant base rate from training corpus
-            _train_rates = staging_summary.get("base_rates", {})
+            # 2. Compute Baselines on Held-Out Test (Climatology strictly from train split!)
+            _train_rates = staging_summary["split_base_rates"]["train"]
 
             # (b) Persistence baseline: previous test cycle's observed Day-1 bust rate carried forward
             _pers_p = np.zeros_like(_tp_cal)

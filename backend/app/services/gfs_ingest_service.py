@@ -166,9 +166,37 @@ def fetch_gfs_cycle(init_dt: datetime.datetime, tmp_dir: Path) -> np.ndarray:
     return np.expand_dims(X_phys, axis=0)
 
 
-def resolve_latest_s3_cycle() -> tuple[str, datetime.datetime] | None:
-    """Probe NOAA S3 for the newest complete 10-day 00Z/06Z/12Z/18Z GFS cycle."""
+def resolve_latest_s3_cycle(cycle_hour: int | None = None) -> tuple[str, datetime.datetime] | None:
+    """Probe NOAA S3 for the newest complete 10-day GFS cycle.
+
+    When `cycle_hour` is specified (e.g. `12` to stay in-distribution with the
+    trained 12Z BustNet model), only that initialization hour is queried.
+    """
     now_utc = datetime.datetime.now(datetime.timezone.utc)
+    if cycle_hour is not None:
+        if cycle_hour not in (0, 6, 12, 18):
+            raise ValueError(f"Unsupported GFS cycle hour: {cycle_hour}")
+        step_range = range(0, 4)
+        for day_back in step_range:
+            cand = (now_utc - datetime.timedelta(days=day_back)).replace(
+                hour=cycle_hour, minute=0, second=0, microsecond=0
+            )
+            if cand > now_utc - datetime.timedelta(hours=4):
+                continue
+            dstr = cand.strftime("%Y%m%d")
+            cyc = f"{cand.hour:02d}"
+            url_f240 = (
+                f"https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{dstr}/{cyc}/atmos/"
+                f"gfs.t{cyc}z.pgrb2.0p25.f{T * 24:03d}.idx"
+            )
+            try:
+                r = requests.head(url_f240, timeout=10)
+                if r.status_code == 200:
+                    return f"gfs_{dstr}_{cyc}z", cand
+            except Exception:
+                continue
+        return None
+
     for back_hours in range(4, 72, 6):
         cand = (now_utc - datetime.timedelta(hours=back_hours)).replace(minute=0, second=0, microsecond=0)
         cand = cand.replace(hour=(cand.hour // 6) * 6)
@@ -272,9 +300,14 @@ async def sync_cycle(
 
 async def sync_latest_gfs(svc: RunService, db, settings: Settings, recompute: bool = False) -> dict:
     """Thread/async-safe lock wrapper that resolves and syncs the newest NOAA S3 GFS cycle."""
+    target_hour = settings.TRAINED_CYCLE_HOUR if settings.RESTRICT_TO_TRAINED_CYCLE_HOUR else None
     async with _SYNC_LOCK:
-        latest = await run_in_threadpool(resolve_latest_s3_cycle)
+        latest = await run_in_threadpool(resolve_latest_s3_cycle, target_hour)
         if latest is None:
             raise RuntimeError("No complete 10-day GFS cycle found on NOAA AWS S3.")
         run_id, init_dt = latest
-        return await sync_cycle(svc, db, settings, run_id, init_dt, recompute=recompute)
+        out = await sync_cycle(svc, db, settings, run_id, init_dt, recompute=recompute)
+        out["cycle_hour_policy"] = (
+            f"restricted_to_{target_hour:02d}z" if target_hour is not None else "all_cycles"
+        )
+        return out

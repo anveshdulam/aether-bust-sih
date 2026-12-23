@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # Live NOAA S3 GFS Auto-Sync
     AUTO_SYNC_GFS: bool = True
     AUTO_SYNC_INTERVAL_HOURS: float = Field(default=6.0, ge=0.25)
+    TRAINED_CYCLE_HOUR: int = Field(default=12, ge=0, le=18)
+    RESTRICT_TO_TRAINED_CYCLE_HOUR: bool = True
 
     @field_validator("CORS_ORIGINS")
     @classmethod
