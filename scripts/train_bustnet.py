@@ -1,5 +1,9 @@
 """
-Train BustNet on the synthetic corpus.
+SYNTHETIC DEMO / SMOKE-TEST TRAINING SCRIPT ONLY — NOT THE REAL-DATA MODEL.
+
+Train BustNet on the synthetic corpus for CI smoke tests and pipeline checks.
+The real-data production checkpoint (BustNet V2/V3) is trained strictly via
+`scripts/marimo_real_training.py` on NOAA GFS + ERA5 + GEFS data.
 
 Contracts honoured verbatim (nothing here modifies Phase 1 or Phase 2):
   * `BustNet` and `MultiTaskBustLoss` are imported unchanged.
@@ -336,6 +340,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    print("=" * 72)
+    print("WARNING: SYNTHETIC DEMO / SMOKE-TEST TRAINING PATH")
+    print("Do NOT report metrics from this script as real NWP BustNet results.")
+    print("Real-data pipeline: scripts/marimo_real_training.py")
+    print("=" * 72)
     if args.smoke:
         args.n_runs = max(args.n_runs if args.n_runs < 4 else 4, 3)
         args.epochs = 1

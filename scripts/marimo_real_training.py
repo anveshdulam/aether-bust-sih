@@ -1460,23 +1460,42 @@ def _(
                         subtitle=f"Ep {_ep}/{_epochs} | PR-AUC {_mean_pr:.4f} (z500 {_pr_by_var.get('z500', 0.0):.3f})",
                     )
 
+            import hashlib as _hl
+            _ckpt_sha256 = _hl.sha256(_best_ckpt.read_bytes()).hexdigest() if _best_ckpt.exists() else None
             _elapsed = time.perf_counter() - _t0
             train_report = {
+                "pipeline_version": "BustNet-V3-Real",
+                "preprocessing_version": PREPROCESSING_VERSION,
+                "feature_schema_version": FEATURE_SCHEMA_VERSION,
+                "target_schema_version": TARGET_SCHEMA_VERSION,
+                "cycle_hour": 12,
+                "corpus_mode": corpus_mode_ui.value,
+                "split_counts": {k: len(v) for k, v in staging_summary["splits"].items()},
+                "train_base_rates": staging_summary["split_base_rates"]["train"],
                 "best_ckpt": str(_best_ckpt),
+                "best_ckpt_sha256": _ckpt_sha256,
                 "best_val_pr_auc": _best_val_score,
                 "best_val_loss": _best_val_loss,
                 "alpha_vec": _alpha_vec,
                 "elapsed_sec": _elapsed,
                 "amp_dtype": str(_amp_dtype),
+                "torch_version": torch.__version__,
+                "numpy_version": np.__version__,
                 "history": _history,
             }
             (_weights_dir / "train_history.json").write_text(json.dumps(train_report, indent=2), encoding="utf-8")
 
+            _train_dl = mo.download(
+                data=lambda: (_weights_dir / "train_history.json").read_bytes(),
+                filename="train_history.json",
+                label="Download train_history.json (Full Epoch Log)",
+            )
             _train_view = mo.vstack(
                 [
                     mo.md(
-                        f"### Training Complete in `{_elapsed:.1f}s` (`{_amp_dtype}`)\nBest Macro Val PR-AUC: `{_best_val_score:.4f}` | Best Val Loss: `{_best_val_loss:.4f}` | `alpha_v`: `{[round(x, 3) for x in _alpha_vec]}`"
+                        f"### Training Complete in `{_elapsed:.1f}s` (`{_amp_dtype}`)\nBest Macro Val PR-AUC: `{_best_val_score:.4f}` | Best Val Loss: `{_best_val_loss:.4f}` | `alpha_v`: `{[round(x, 3) for x in _alpha_vec]}` | SHA-256: `{(_ckpt_sha256 or '')[:16]}...`"
                     ),
+                    _train_dl,
                     mo.ui.table(_history),
                 ]
             )
@@ -1817,12 +1836,19 @@ def _(
             )
             (_weights_dir / "eval_2023_report.json").write_text(json.dumps(eval_report, indent=2), encoding="utf-8")
 
+            _hist_file = _weights_dir / "train_history.json"
+            _man_file = Path(work_dir_ui.value) / "processed_corpus" / "manifest.json"
+            _dl_items = [
+                mo.download(data=lambda: _ckpt_path.read_bytes(), filename="bustnet_real_best.pt", label="Download bustnet_real_best.pt (53 MB)"),
+                mo.download(data=lambda: (_weights_dir / "calibration.json").read_bytes(), filename="calibration.json", label="Download calibration.json"),
+                mo.download(data=lambda: (_weights_dir / "eval_2023_report.json").read_bytes(), filename="eval_2023_report.json", label="Download eval_2023_report.json"),
+            ]
+            if _hist_file.exists():
+                _dl_items.append(mo.download(data=lambda: _hist_file.read_bytes(), filename="train_history.json", label="Download train_history.json"))
+            if _man_file.exists():
+                _dl_items.append(mo.download(data=lambda: _man_file.read_bytes(), filename="manifest.json", label="Download corpus manifest.json"))
             _dl_row = mo.hstack(
-                [
-                    mo.download(data=lambda: _ckpt_path.read_bytes(), filename="bustnet_real_best.pt", label="Download bustnet_real_best.pt (53 MB)"),
-                    mo.download(data=lambda: (_weights_dir / "calibration.json").read_bytes(), filename="calibration.json", label="Download calibration.json"),
-                    mo.download(data=lambda: (_weights_dir / "eval_2023_report.json").read_bytes(), filename="eval_2023_report.json", label="Download eval_2023_report.json"),
-                ],
+                _dl_items,
                 justify="start",
                 gap=1,
             )
