@@ -1,0 +1,29 @@
+{
+  "python": "3.11.9",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "cuda_available": false,
+  "cuda_version": null,
+  "packages": {
+    "torch": "2.3.1",
+    "numpy": "2.4.6",
+    "scipy": "1.13.1",
+    "scikit-learn": "1.5.2",
+    "xarray": "2024.6.0",
+    "cfgrib": "0.9.14.1",
+    "eccodes": "2.49.0",
+    "netCDF4": "1.6.5",
+    "onnxruntime": "1.26.0",
+    "fastapi": "0.111.0",
+    "uvicorn": "0.58.0",
+    "motor": "3.4.0",
+    "pymongo": "4.7.3",
+    "pydantic": "2.14.4",
+    "captum": "0.7.0",
+    "shap": "0.45.1",
+    "google-genai": "3.9.0",
+    "requests": "2.33.1"
+  },
+  "node": "v26.13.1",
+  "npm": "11.19.0",
+  "playwright": "1.45.0"
+}

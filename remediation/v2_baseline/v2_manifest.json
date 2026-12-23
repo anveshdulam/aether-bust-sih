@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "baseline_tag": "aether-bust-v2-frozen",
+  "frozen_at_utc": "2026-12-23T06:51:00Z",
+  "source_branch": "master",
+  "source_commit": "645b7b662e0d1d09b3a11bcbcf8f300057762a52",
+  "remediation_branch": "remediation/aether-bust-v3",
+  "training_notebook": {
+    "path": "scripts/marimo_real_training.py",
+    "commit": "ff1dd6bea922a3a6a369c71ed1ff38695f352c64",
+    "cloud_molab_url": "https://molab.marimo.io/notebooks/nb_S8FZWoNCPcNNX2H1bGsPgW",
+    "cloud_gpu_reported": "NVIDIA RTX PRO 6000 Blackwell Server Edition (95.0 GB VRAM), torch.bfloat16",
+    "reported_cycles": { "train": 230, "val": 56, "test": 64, "total": 350, "failed": 0 }
+  },
+  "artifacts": {
+    "bustnet_real_best.pt": {
+      "path": "backend/app/ml/weights/bustnet_real_best.pt",
+      "backup_path": ".tools/v2_frozen_baseline/bustnet_real_best.pt",
+      "git_tracked": false,
+      "size_bytes": 53144869,
+      "sha256": "c26007881508a915c6b21c485b081265d9b65ec9686d81ed9de36b27d0e8bfb2"
+    },
+    "bustnet.onnx": {
+      "path": "backend/app/ml/weights/bustnet.onnx",
+      "backup_path": ".tools/v2_frozen_baseline/bustnet.onnx",
+      "git_tracked": false,
+      "size_bytes": 53793432,
+      "sha256": "1569284363ea229654c5fecd106033cefc2ed14f4322afe709018e36042454f5"
+    },
+    "calibration.json": {
+      "path": "backend/app/ml/weights/calibration.json",
+      "backup_path": ".tools/v2_frozen_baseline/calibration.json",
+      "git_tracked": true,
+      "size_bytes": 251,
+      "sha256": "035ba549bb15fe722a5caeb01785a902a5d3dc69b9f1eaed729278bb824ec074"
+    },
+    "eval_2023_report.json": {
+      "path": "backend/app/ml/weights/eval_2023_report.json",
+      "backup_path": ".tools/v2_frozen_baseline/eval_2023_report.json",
+      "git_tracked": true,
+      "size_bytes": 6229,
+      "sha256": "dd4e51327340eace1d7aad700ec94578b82a69c7d3980e5e59737ea7eac066e4"
+    },
+    "norm_stats.json": {
+      "path": "backend/app/ml/norm_stats.json",
+      "backup_path": ".tools/v2_frozen_baseline/norm_stats.json",
+      "git_tracked": true,
+      "size_bytes": 281,
+      "sha256": "88fcb479c8e288fa388e92eec885c1912d4b2f00c2fad5c3bad40ba2dcb9ef72"
+    }
+  },
+  "evidence_gaps": [
+    "train_history.json (full 30-epoch JSON) remained inside Cloud Molab /marimo/aether_phase1_workspace/weights/ and was not exported locally.",
+    "processed_corpus/manifest.json remained inside Cloud Molab /marimo/aether_phase1_workspace/processed_corpus/ and was not exported locally.",
+    "Epoch table rows 1-20 were not captured in local logs (only Ep 2 progress line and final Page 3 rows 21-30).",
+    "bustnet_real_best.pt and bustnet.onnx are excluded by .gitignore (local backup verified in .tools/v2_frozen_baseline/)."
+  ]
+}

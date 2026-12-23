@@ -1,0 +1,5 @@
+c26007881508a915c6b21c485b081265d9b65ec9686d81ed9de36b27d0e8bfb2  backend/app/ml/weights/bustnet_real_best.pt
+1569284363ea229654c5fecd106033cefc2ed14f4322afe709018e36042454f5  backend/app/ml/weights/bustnet.onnx
+035ba549bb15fe722a5caeb01785a902a5d3dc69b9f1eaed729278bb824ec074  backend/app/ml/weights/calibration.json
+dd4e51327340eace1d7aad700ec94578b82a69c7d3980e5e59737ea7eac066e4  backend/app/ml/weights/eval_2023_report.json
+88fcb479c8e288fa388e92eec885c1912d4b2f00c2fad5c3bad40ba2dcb9ef72  backend/app/ml/norm_stats.json
