@@ -2,9 +2,10 @@ services:
   mongo:
     image: mongo:7.0.11
     container_name: aether_mongo
-    restart: always
+    restart: unless-stopped
     ports:
-      - "27017:27017"
+      # Localhost-only binding for safe dev defaults; use docker-compose.prod.yml for authenticated private deployments.
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
     networks:
@@ -21,16 +22,19 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: aether_backend
-    restart: always
+    restart: unless-stopped
     depends_on:
       mongo:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     environment:
-      - MONGO_URI=mongodb://mongo:27017
+      - MONGO_URI=${MONGO_URI:-mongodb://mongo:27017}
+      # Explicit container mount paths (avoid relative-path resolution bugs inside /app)
+      - MODEL_WEIGHTS_PATH=${DOCKER_MODEL_WEIGHTS_PATH:-/app/app/ml/weights/bustnet_real_best.pt}
+      - CALIBRATION_PATH=${DOCKER_CALIBRATION_PATH:-/app/app/ml/weights/calibration.json}
     volumes:
       - tensor_data:/app/artifacts
       - ./backend/app/ml/weights:/app/app/ml/weights:ro
@@ -48,12 +52,12 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: aether_frontend
-    restart: always
+    restart: unless-stopped
     depends_on:
       backend:
         condition: service_healthy
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     networks:
       - aether_net
 

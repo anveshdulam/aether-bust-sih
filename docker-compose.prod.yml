@@ -1,0 +1,23 @@
+# Production hardening overlay:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Required environment variables: MONGO_ROOT_USER, MONGO_ROOT_PASSWORD, CORS_ORIGINS
+services:
+  mongo:
+    ports: []
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_ROOT_USER:?Set MONGO_ROOT_USER}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD}
+    healthcheck:
+      test: ["CMD", "mongosh", "-u", "${MONGO_ROOT_USER}", "-p", "${MONGO_ROOT_PASSWORD}", "--authenticationDatabase", "admin", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  backend:
+    environment:
+      - MONGO_URI=mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongo:27017/?authSource=admin
+      - MODEL_WEIGHTS_PATH=/app/app/ml/weights/bustnet_real_best.pt
+      - CALIBRATION_PATH=/app/app/ml/weights/calibration.json
+      - RESTRICT_TO_TRAINED_CYCLE_HOUR=true
+      - AUTO_SYNC_GFS=true
