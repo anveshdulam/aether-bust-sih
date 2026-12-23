@@ -96,18 +96,23 @@ export const ExportPanel = () => {
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-text-primary text-xs truncate">NDMA / Alert Feed</span>
-          <div className="flex gap-1 shrink-0">
-            <button
-              onClick={() => handleDownload('p_bust', 'cap')}
-              disabled={downloading === 'p_bust-cap'}
-              title="OASIS Common Alerting Protocol v1.2 XML"
-              className="px-2 py-1 bg-bg-raised rounded border border-border text-xs text-accent hover:border-accent hover:bg-accent/10 disabled:opacity-50 transition-colors"
-            >
-              CAP-v1.2 XML
-            </button>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-text-primary text-xs truncate">Draft Alert Feed (CAP)</span>
+            <div className="flex gap-1 shrink-0">
+              <button
+                onClick={() => handleDownload('p_bust', 'cap')}
+                disabled={downloading === 'p_bust-cap'}
+                title="OASIS Common Alerting Protocol v1.2 XML (draft for human review)"
+                className="px-2 py-1 bg-bg-raised rounded border border-border text-xs text-accent hover:border-accent hover:bg-accent/10 disabled:opacity-50 transition-colors"
+              >
+                CAP-v1.2 XML
+              </button>
+            </div>
           </div>
+          <p className="text-[10px] text-text-subtle leading-snug">
+            Draft export for forecaster review — not an official government or NDMA warning.
+          </p>
         </div>
       </div>
     </div>

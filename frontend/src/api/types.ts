@@ -152,4 +152,10 @@ export interface HealthResponse {
   mongo: "up" | "down";
   model_loaded: boolean;
   uptime_s: number;
+  model_lifecycle?: string | null;
+  checkpoint_sha256?: string | null;
+  calibration_loaded?: boolean;
+  prediction_source?: string | null;
+  device?: string | null;
+  load_error?: string | null;
 }

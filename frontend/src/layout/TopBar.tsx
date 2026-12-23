@@ -118,6 +118,23 @@ const parseUtcDate = (iso: string) =>
     ? new Date(parseUtcDate(activeRun.init_time).getTime() + leadTime * 24 * 60 * 60 * 1000)
     : new Date();
 
+  const initAgeHours = activeRun
+    ? Math.max(0, (time.getTime() - parseUtcDate(activeRun.init_time).getTime()) / (1000 * 60 * 60))
+    : null;
+  const isGfs = activeRun?.source_model === 'GFS';
+  const isStaleGfs = isGfs && initAgeHours !== null && initAgeHours > 36;
+  const modelUnavailable = Boolean(health && !health.model_loaded);
+  const provenanceTooltip = [
+    `Source: ${isGfs ? 'NOAA GFS' : 'SYNTHETIC DEMO'}`,
+    activeRun ? `Init: ${parseUtcDate(activeRun.init_time).toISOString()}` : null,
+    initAgeHours !== null ? `Age: ${initAgeHours.toFixed(1)}h` : null,
+    `Model: ${health?.model_lifecycle || (health?.model_loaded ? 'TRAINED_READY' : 'UNKNOWN')}`,
+    health?.checkpoint_sha256 ? `SHA256: ${health.checkpoint_sha256.slice(0, 12)}...` : null,
+    `Calibration: ${health?.calibration_loaded ? 'Platt active' : 'inactive'}`,
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const latencyLabel = health?.latency_ms ? `${health.latency_ms}ms` : 'API';
 
   return (
@@ -174,14 +191,29 @@ const parseUtcDate = (iso: string) =>
               <span className="hidden lg:inline">{syncGfs.isPending ? 'Syncing' : syncNotice || 'Sync'}</span>
             </button>
             <div
+              title={provenanceTooltip}
               className={`px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider font-semibold whitespace-nowrap shrink-0 ${
-                activeRun?.source_model === 'GFS'
-                  ? 'bg-status-green/10 border-status-green/40 text-status-green'
-                  : 'bg-bg-raised border-border text-text-muted'
+                !isGfs
+                  ? 'bg-bg-raised border-border text-text-muted'
+                  : isStaleGfs
+                    ? 'bg-amber-500/10 border-amber-500/50 text-amber-400'
+                    : 'bg-status-green/10 border-status-green/40 text-status-green'
               }`}
             >
-              {activeRun?.source_model === 'GFS' ? 'Real NWP (GFS)' : 'Demo (synthetic)'}
+              {!isGfs
+                ? 'Demo (synthetic)'
+                : isStaleGfs
+                  ? `GFS · Stale (${Math.round(initAgeHours ?? 0)}h)`
+                  : 'GFS · Live'}
             </div>
+            {modelUnavailable && (
+              <div
+                title={health?.load_error || `Lifecycle: ${health?.model_lifecycle || 'UNAVAILABLE'}`}
+                className="px-2 py-0.5 rounded border border-status-red/60 bg-status-red/10 text-status-red text-[10px] font-mono uppercase tracking-wider font-semibold whitespace-nowrap shrink-0"
+              >
+                Model Unavailable
+              </div>
+            )}
           </div>
         </div>
 
@@ -326,7 +358,7 @@ const parseUtcDate = (iso: string) =>
             </div>
 
             <div className="bg-bg-inset p-3 rounded border border-border text-[11px] text-text-muted leading-relaxed">
-              <span className="font-semibold text-text-primary">AETHER-BUST</span> quantifies NWP medium-range forecast bust probability across the Indian 0.25° domain with Platt calibration and Captum Integrated Gradients. Outputs denote model reliability, not official IMD weather hazard alerts.
+              <span className="font-semibold text-text-primary">AETHER-BUST</span> estimates medium-range GFS-vs-ERA5 verification discrepancy risk across the Indian 0.25° domain with Platt calibration and Captum Integrated Gradients. Outputs denote model reliability (not physical causality or official IMD weather hazard alerts).
             </div>
 
             <div className="flex justify-end">
