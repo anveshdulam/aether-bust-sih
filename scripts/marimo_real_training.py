@@ -1465,11 +1465,11 @@ def _(
             _elapsed = time.perf_counter() - _t0
             train_report = {
                 "pipeline_version": "BustNet-V3-Real",
-                "preprocessing_version": PREPROCESSING_VERSION,
-                "feature_schema_version": FEATURE_SCHEMA_VERSION,
-                "target_schema_version": TARGET_SCHEMA_VERSION,
+                "preprocessing_version": staging_summary.get("preprocessing_version", "v3.0"),
+                "feature_schema_version": staging_summary.get("feature_schema_version", "c10_v1"),
+                "target_schema_version": staging_summary.get("target_schema_version", "v4_gfs_era5_v1"),
                 "cycle_hour": 12,
-                "corpus_mode": corpus_mode_ui.value,
+                "corpus_mode": staging_summary.get("mode", "unknown"),
                 "split_counts": {k: len(v) for k, v in staging_summary["splits"].items()},
                 "train_base_rates": staging_summary["split_base_rates"]["train"],
                 "best_ckpt": str(_best_ckpt),
