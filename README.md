@@ -19,17 +19,26 @@
 - **Run it:** `git clone https://github.com/anveshdulam/aether-bust-sih.git && cd aether-bust-sih && cp .env.example .env && docker compose up --build` → http://localhost:5173
 - **Where to look:** Open the map → Select the **Bust Probability** layer → Click any flagged point → View the XAI attribution panel → Click **Analyst** in the top bar for a deeper briefing → Click **SYNC** to pull the latest live NOAA GFS cycle.
 
-## ✅ What's Real vs Simulated
-| Component | Status | Details |
+## ✅ Capability Status (Implemented vs Reported vs Planned)
+| Capability | Status | Evidence / Notes |
 |---|---|---|
-| **BustNet architecture** (U-Net + ConvLSTM + Temporal Attention) | Implemented | Strict tensor contract $[B, 10, 10, 128, 128] \to [B, 10, 4, 128, 128]$ |
-| **Data pipeline** (Live NOAA S3 GFS & ERA5) | Implemented | `backend/app/services/gfs_ingest_service.py` (startup + 6h auto-sync & `POST /forecast-runs/sync-latest`) and `scripts/ingest_real_runs.py` stream 10-day NOAA AWS S3 GFS `.idx` cycles into `backend/artifacts/` + MongoDB |
-| **Training split** (Leakage-free temporal split) | Completed (350 real cycles) | Full-season extreme corpus: Train (`2021-04`–`2022-07` incl. Jan–Feb 2022 Winter WD, `230` cycles), Val (`2022-08`–`2022-12`, `56` cycles), Held-Out Test (`2023-01`–`2023-12`, `64` cycles) via NOAA GFSv16/GEFS S3 + Google Cloud ARCO-ERA5 |
-| **Model weights & Calibration** | Available (V2) | Trained on Cloud Marimo RTX PRO 6000 (`bustnet_real_best.pt`, per-var focal balance + macro PR-AUC ckpt) with constrained Platt Calibration (`calibration.json`) and live ONNX Runtime CPU serving (`bustnet.onnx`, `53.79 MB`) |
-| **Live Real GFS + Demo Fallback** | Implemented | Automatic NOAA S3 GFS 10-day sync (`2026-12-14 00Z`, `2026-12-09 12Z`, Cyclone Biparjoy, Cyclone Mocha) served alongside deterministic synthetic demo runs |
-| **Integrated Gradients attribution** | Implemented | Captum-based driver attribution with convergence delta tracking |
-| **Operational Dashboard, API, Chatbot** | Implemented | FastAPI backend, Dark Radar / Daylight Chart React/Deck.gl workstation UI, FRI 4-tier index, Indian district hubs (`32`), OASIS CAP-v1.2 XML export, docked Gemini SSE Analyst |
-| **Held-out validation on real 2023 busts** | Completed (`64` test cycles) | Outperforms Climatology, Persistence & GEFS Spread on `t2m` (PR-AUC `0.5320`, BSS `+0.2274`), `tp` (PR-AUC `0.5014`, BSS `+0.2890`), and `ws850` (PR-AUC `0.3697`, BSS `+0.1310`), plus `z500` AUROC `0.8211` |
+| **BustNet architecture** (U-Net + ConvLSTM + 8-head causal TemporalSelfAttention) | Implemented | `backend/app/ml/architecture.py` (`[B, 10, 10, 128, 128] -> [B, 10, 4, 128, 128]`) |
+| **Validated GFS / GEFS / ERA5 data engineering layer** | Implemented | `backend/app/data/` (binary `eccodes` `stepRange` checks, explicit unit conversion, no zero-fill on `tp`/`cape`, `tp_6h_spread` mask, strict 24h ERA5 window) |
+| **4-way purged splits & versioned atomic cycle cache** | Implemented | `backend/app/data/dataset_integrity.py` (`train/val/calibration/test`, `>= 10d` purge, train-only stats & focal alpha, `cycle_manifest.json`) |
+| **Canonical feature & target schemas** | Implemented | `backend/app/ml/feature_schema.json` (`c10_v1`, `z500_anom` = `z500_offset_5820`), `target_schema.json` (`v4_gfs_era5_v1`, GFS-vs-ERA5 framing) |
+| **Phase 4 evaluation & stratified Platt protocol** | Implemented | `backend/app/ml/evaluation.py`, `scripts/evaluate_model.py` (fixed train-ref BSS, per-var/lead reliability + ECE, block bootstrap CIs, regression & op metrics) |
+| **Safe checkpoint loading & release verification** | Implemented | `weights_only=True`, `strict=True`, `MODEL_EXPECTED_SHA256`, `scripts/verify_model_artifacts.py` (`5/5` V2 files verified locally; `.pt`/`.onnx` gitignored) |
+| **BustNet V2 real-data checkpoint & 2023 eval** | Reported / Frozen Baseline | `eval_2023_report.json` (`350` cycles: `230/56/64`); Cloud Molab `train_history.json` & `manifest.json` were not exported locally; 3 Platt params hit `a=2.5` bound |
+| **BustNet V3 GPU retraining & recalibration** | Planned / Pending GPU Run | Pipeline & exports ready in `scripts/marimo_real_training.py` + `remediation/v3_training_runbook.md` (not yet executed on Cloud Molab GPU) |
+| **Live NOAA S3 GFS auto-sync (`12Z` policy)** | Implemented | `backend/app/services/gfs_ingest_service.py` writes verifiable `run_manifest.json`; `RESTRICT_TO_TRAINED_CYCLE_HOUR=true` |
+| **Inference lifecycle, run registry & cache hashing** | Implemented | `ModelLifecycle` enum, manifest-driven `default_run_id()`, `p_bust` vs `no_bust_score`, hash-keyed `inference_meta.json`, `/health` provenance |
+| **Explainability (Grad-CAM & Integrated Gradients)** | Implemented | Strictly gated to verified checkpoints (HTTP `503` otherwise), device-matched CPU/CUDA tensors, `API_IG_STEPS=8`, non-causal wording |
+| **Operational Dashboard, Chatbot & Draft CAP Export** | Implemented | Dual-theme React/Deck.gl UI, live/stale GFS (`>36h`) & `Model Unavailable` badges, real-array `compare_days`, full `region_stats`, draft CAP XML w/ human-review disclaimer |
+| **Synthetic demo training script** | Demo / Smoke-Test Only | `scripts/train_bustnet.py` (prints explicit warning; do NOT report as real NWP model) |
+| **GitHub Actions CI & hardened Compose overlays** | Implemented | `.github/workflows/ci.yml`, `docker-compose.yml` (localhost-bound, explicit `/app/app/ml/weights/`), `docker-compose.prod.yml` (Mongo auth + private net) |
+| **ECMWF operational integration** | Planned | Not yet implemented |
+| **Global domain coverage** | Planned | Currently India `0.25°` (`128x128`) domain |
+| **Official government / NDMA alert delivery** | Not Demonstrated | Exports draft OASIS CAP-v1.2 XML for human forecaster review only |
 
 ## Problem & Why Existing Approaches Fall Short
 **What is a "Bust"?** A forecast bust occurs when a deterministic numerical weather model (like GFS) deviates from observational analysis (like ERA5) by an extreme margin exceeding operational failure thresholds $\tau_v$ ($3.0^\circ\text{C}$ for $t2m$, $20\text{ mm/24h}$ for $tp$, $60\text{ gpm}$ for $z500$, $5.0\text{ m/s}$ for $ws850$). In future iterations, these fixed thresholds will be augmented with localized seasonal 90th-percentiles.
@@ -93,8 +102,11 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 | Variable | Purpose | Required |
 |---|---|---|
 | `MONGO_URI` | MongoDB connection string | Yes |
-| `MODEL_WEIGHTS_PATH` | Path to PyTorch `.pt` weights | Optional (Default: empty string. If blank or file not found, falls back to statistical baseline; for ML inference set e.g. `backend/app/ml/weights/bustnet_real_best.pt`, auto-loads sibling `bustnet.onnx` and `calibration.json`) |
+| `MODEL_WEIGHTS_PATH` | Path to PyTorch `.pt` weights | Optional (Default: empty = `BASELINE_MODE` / `Model Unavailable`. Locally use `backend/app/ml/weights/bustnet_real_best.pt`; in Docker use `/app/app/ml/weights/bustnet_real_best.pt`.) |
+| `MODEL_EXPECTED_SHA256` | Expected checkpoint SHA-256 | Optional (when set, verifies digest before `weights_only=True` loading; see `remediation/model_release/SHA256SUMS`) |
+| `CALIBRATION_PATH` | Path to `calibration.json` | Optional (auto-loads sibling `calibration.json`; in Docker use `/app/app/ml/weights/calibration.json`) |
 | `AUTO_SYNC_GFS` | Auto-poll NOAA S3 for latest GFS cycle | Optional (`True` by default; `AUTO_SYNC_INTERVAL_HOURS` defaults to `6.0`) |
+| `TRAINED_CYCLE_HOUR` / `RESTRICT_TO_TRAINED_CYCLE_HOUR` | Enforce trained `12Z` cycle policy | Defaults: `12` / `true` |
 | `GEMINI_API_KEY` | API key for the AETHER Chatbot | No (Chatbot disabled without it) |
 | `CDSAPI_KEY` | Copernicus API Key for historical data | No (For training only) |
 
@@ -130,8 +142,12 @@ AETHER-BUST frames the problem as an image-to-image translation task.
 - **Responsible AI:** Acts as a "human-in-the-loop" warning system. It is not a replacement for official forecasts, but a tool to quantify their reliability.
 
 ## Limitations
-- Although V2 boosted `z500` (`1.46%` base rate) from `0.0221` to `0.1427` PR-AUC (`0.8211` AUROC) by training on winter Western Disturbances with inverse-frequency class weighting, smooth 500 hPa planetary wave divergence is still captured best by GEFS ensemble spread (`0.3028` PR-AUC, `0.9683` AUROC); `BustNet`'s strongest skill advantage is in convective/boundary-layer fields (`t2m`, `tp`, `ws850`).
-- Current multi-year training (`2021–2023`) uses NOAA AWS GFSv16 + ARCO-ERA5 (since AWS `noaa-gfs-bdp-pds` begins `2021-01-01`). Dynamic seasonal 90th-percentile thresholds and full Survey of India district polygon shapefiles are on the post-SIH roadmap (current district hub metrics aggregate 32 official coastal/monsoon/Himalayan hub areas).
+- **Target Framing:** Models predict **GFS-vs-ERA5 verification discrepancies** (reanalysis reference, not exact point-station ground truth).
+- **Frozen V2 Findings:** Three of four V2 Platt scale parameters (`t2m`, `tp`, `ws850`) hit the upper optimization bound `a=2.5`, and Cloud Molab `train_history.json` / `manifest.json` were not exported locally. Both are addressed in the V3 pipeline (`scripts/marimo_real_training.py`) pending the Cloud Molab GPU run.
+- **Z500 Weakness:** Although V2 improved `z500` (`1.46%` base rate) to `0.1427` PR-AUC (`0.8211` AUROC, `BSS +0.0033`), smooth 500 hPa planetary wave divergence is still captured best by GEFS spread (`0.3028` PR-AUC, `0.9683` AUROC, `BSS +0.1124`).
+- **Channel Semantics & Cycle Policy:** `z500_anom` is currently a fixed offset (`z500 - 5820.0`, semantic name `z500_offset_5820`), not a seasonal climatological anomaly. Live sync is restricted to `12Z` cycles to match training.
+- **Resolution & Coverage:** Ten daily lead steps over India `0.25°` (`128x128`) grid; 32 regional hub aggregations rather than official Survey of India district polygons.
+- **Explainability:** Integrated Gradients and Grad-CAM report **model input sensitivity**, not physical meteorological causality.
 
 ## Roadmap
 - Integrate ECMWF operational forecasts alongside GFS.
