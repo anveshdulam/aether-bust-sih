@@ -122,7 +122,9 @@ def test_deterministic_inference_and_chat_provenance(run_service):
     assert np.array_equal(r1.severity, r2.severity)
 
     agent = ChatAgent(run_service, client=None)  # type: ignore[arg-type]
-    if "real" in agent.settings.MODEL_WEIGHTS_PATH:
-        assert "GFSv16" in agent._get_provenance("gfs_20261209_12z")
-        assert "2019 extreme" not in agent._get_provenance("gfs_20261209_12z")
-        assert "Synthetic demo" in agent._get_provenance("55afd9c6-cac1-5e8e-ae77-1ca36da64ce8")
+    if run_service.runner.is_loaded:
+        prov_unverified = agent._get_provenance("gfs_20261209_12z")
+        assert "verified trained BustNet" in prov_unverified
+        assert "SYNTHETIC/unverified input" in prov_unverified
+        assert "2019 extreme" not in prov_unverified
+        assert "SYNTHETIC/unverified input" in agent._get_provenance("55afd9c6-cac1-5e8e-ae77-1ca36da64ce8")
