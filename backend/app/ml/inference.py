@@ -8,6 +8,7 @@ import torch
 from app.config import get_settings
 from app.constants import SEED, T, C, H, W, V, VAR_CODES, W_CONF
 from app.ml.architecture import BustNet
+from app.ml.artifacts_manifest import ArtifactIntegrityError, compute_sha256, resolve_artifact_path, verify_sha256
 from app.ml.calibration import PlattCalibrator
 from app.ml.confidence import confidence_index
 from app.ml.masking import extract_blobs
@@ -61,6 +62,7 @@ class InferenceRunner:
         )
 
         self.weights_path = None
+        self.weights_sha256 = None
         self.calibration_path = None
         self.onnx_path = None
         self.ort_session = None
@@ -104,28 +106,34 @@ class InferenceRunner:
         weights_path = Path(weights_path)
 
         # ---------------------------------------------------------
-        # 2. Resolve relative path
+        # 2. Resolve relative path (supports local repo root and Docker /app)
         # ---------------------------------------------------------
-        if not weights_path.is_absolute():
-            weights_path = _BACKEND_ROOT.parent / weights_path
+        weights_path = resolve_artifact_path(weights_path, _BACKEND_ROOT)
 
         # ---------------------------------------------------------
-        # 3. Verify checkpoint exists
+        # 3. Verify checkpoint exists and optional SHA-256 matches
         # ---------------------------------------------------------
         if not weights_path.exists():
             print(f"WARNING: BustNet checkpoint not found: {weights_path}. Falling back to statistical baseline.")
             self.fallback_mode = True
             return
 
+        expected_sha = get_settings().MODEL_EXPECTED_SHA256.strip()
+        if expected_sha:
+            self.weights_sha256 = verify_sha256(weights_path, expected_sha)
+        else:
+            self.weights_sha256 = compute_sha256(weights_path)
+
         # ---------------------------------------------------------
-        # 4. Load trained weights
+        # 4. Safe weights-only strict loading
         # ---------------------------------------------------------
         state = torch.load(
             weights_path,
             map_location=self.device,
+            weights_only=True,
         )
 
-        self.model.load_state_dict(state)
+        self.model.load_state_dict(state, strict=True)
 
         self.weights_path = str(weights_path)
 
@@ -179,7 +187,7 @@ class InferenceRunner:
             except Exception as exc:
                 print(f"WARNING: Failed to initialize ONNX Runtime ({exc}); using PyTorch CPU.")
 
-        print(f"BustNet loaded: {weights_path}")
+        print(f"BustNet loaded: {weights_path} (sha256={self.weights_sha256[:16]}...)")
         if self.ort_session is not None:
             print(f"ONNX Runtime CPU active: {self.onnx_path}")
         if self.calibrator.is_active:

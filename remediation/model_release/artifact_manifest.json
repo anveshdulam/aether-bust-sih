@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "release_id": "aether-bust-v2-frozen-baseline",
+  "status": "FROZEN_BASELINE_UNTIL_V3_GPU_RUN",
+  "architecture": "BustNet (U-Net + ConvLSTM + 8-head causal TemporalSelfAttention, 13,279,048 params)",
+  "feature_schema_version": "c10_v1",
+  "target_schema_version": "v4_gfs_era5_v1",
+  "training_pipeline": "scripts/marimo_real_training.py",
+  "source_commit": "645b7b662e0d1d09b3a11bcbcf8f300057762a52",
+  "binary_distribution": "Large .pt and .onnx files are excluded by .gitignore. Attach them to a versioned GitHub Release or place them locally in backend/app/ml/weights/ and run scripts/verify_model_artifacts.py.",
+  "docker_paths": {
+    "MODEL_WEIGHTS_PATH": "/app/app/ml/weights/bustnet_real_best.pt",
+    "CALIBRATION_PATH": "/app/app/ml/weights/calibration.json"
+  },
+  "artifacts": {
+    "bustnet_real_best.pt": {
+      "relative_path": "backend/app/ml/weights/bustnet_real_best.pt",
+      "docker_path": "/app/app/ml/weights/bustnet_real_best.pt",
+      "git_tracked": false,
+      "size_bytes": 53144869,
+      "sha256": "c26007881508a915c6b21c485b081265d9b65ec9686d81ed9de36b27d0e8bfb2",
+      "format": "bare torch state_dict (weights_only=True compatible)"
+    },
+    "bustnet.onnx": {
+      "relative_path": "backend/app/ml/weights/bustnet.onnx",
+      "docker_path": "/app/app/ml/weights/bustnet.onnx",
+      "git_tracked": false,
+      "size_bytes": 53793432,
+      "sha256": "1569284363ea229654c5fecd106033cefc2ed14f4322afe709018e36042454f5",
+      "format": "ONNX opset graph (optional CPU runtime accelerator)"
+    },
+    "calibration.json": {
+      "relative_path": "backend/app/ml/weights/calibration.json",
+      "docker_path": "/app/app/ml/weights/calibration.json",
+      "git_tracked": true,
+      "size_bytes": 251,
+      "sha256": "035ba549bb15fe722a5caeb01785a902a5d3dc69b9f1eaed729278bb824ec074",
+      "format": "per-variable Platt scaling parameters"
+    },
+    "eval_2023_report.json": {
+      "relative_path": "backend/app/ml/weights/eval_2023_report.json",
+      "docker_path": "/app/app/ml/weights/eval_2023_report.json",
+      "git_tracked": true,
+      "size_bytes": 6229,
+      "sha256": "dd4e51327340eace1d7aad700ec94578b82a69c7d3980e5e59737ea7eac066e4",
+      "format": "held-out 2023 benchmark report (64 cycles)"
+    },
+    "norm_stats.json": {
+      "relative_path": "backend/app/ml/norm_stats.json",
+      "docker_path": "/app/app/ml/norm_stats.json",
+      "git_tracked": true,
+      "size_bytes": 281,
+      "sha256": "88fcb479c8e288fa388e92eec885c1912d4b2f00c2fad5c3bad40ba2dcb9ef72",
+      "format": "fixed per-channel MU/SIGMA normalization"
+    }
+  }
+}
