@@ -7,62 +7,36 @@ import datetime
 import logging
 import shutil
 import tempfile
-import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import cfgrib
 import numpy as np
 import requests
 from fastapi.concurrency import run_in_threadpool
-from scipy.interpolate import RegularGridInterpolator
 
 from app.config import BACKEND_ROOT, Settings
-from app.constants import C, H, LAMBDA_MIN, T, W, lat_vector, lon_vector
+from app.constants import C, H, T, W
+from app.data.grib_reader import gfs_patterns_for_lead, read_grib_records, select_required_field
+from app.data.grid import regrid_to_india_south_up
+from app.data.precipitation import deaccumulate_daily_precip
+from app.data.units import (
+    convert_geopotential_to_gpm,
+    convert_precip_to_mm,
+    convert_pressure_to_hpa,
+    convert_temperature_to_k,
+)
 from app.services.run_service import RunService
 
 logger = logging.getLogger("aether_bust.gfs_sync")
 
-LAT_GRID = lat_vector()
-LON_GRID = lon_vector()
-_GRIB_LOCK = threading.Lock()
 _SYNC_LOCK = asyncio.Lock()
 
 
 def _gfs_patterns_for_lead(lead_day: int) -> list[tuple[str, str]]:
-    return [
-        (":TMP:2 m above ground:", "t2m"),
-        (f":APCP:surface:0-{lead_day} day acc fcst:", "tp"),
-        (f":APCP:surface:0-{lead_day * 24} hour acc fcst:", "tp"),
-        (":HGT:500 mb:", "z500"),
-        (":UGRD:850 mb:", "u850"),
-        (":VGRD:850 mb:", "v850"),
-        (":CAPE:surface:", "cape"),
-        (":PRMSL:mean sea level:", "mslp"),
-        (":UGRD:250 mb:", "u250"),
-        (":VGRD:250 mb:", "v250"),
-    ]
-
-
-def _interp_to_india_south_up(field_2d: np.ndarray, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
-    arr = np.asarray(field_2d, dtype=np.float32)
-    la = np.asarray(lats, dtype=np.float64)
-    lo = np.asarray(lons, dtype=np.float64)
-    if lo.max() > 180.0 and LAMBDA_MIN >= 0.0:
-        lo = np.where(lo > 180.0, lo - 360.0, lo)
-    if la[0] > la[-1]:
-        la = la[::-1]
-        arr = arr[::-1, :]
-    if lo[0] > lo[-1]:
-        order = np.argsort(lo)
-        lo = lo[order]
-        arr = arr[:, order]
-    interp = RegularGridInterpolator((la, lo), arr, method="linear", bounds_error=False, fill_value=None)
-    yy, xx = np.meshgrid(LAT_GRID, LON_GRID, indexing="ij")
-    pts = np.stack([yy.ravel(), xx.ravel()], axis=-1)
-    return interp(pts).reshape(H, W).astype(np.float32)
+    """Backward-compatible wrapper around shared GFS `.idx` patterns."""
+    return gfs_patterns_for_lead(lead_day)
 
 
 def _fetch_idx_grib_subset(base_url: str, patterns: list[tuple[str, str]], tmp_grib: Path) -> bool:
@@ -109,46 +83,13 @@ def _fetch_idx_grib_subset(base_url: str, patterns: list[tuple[str, str]], tmp_g
     return True
 
 
-def _read_grib_vars(grib_path: Path) -> dict[str, np.ndarray]:
-    extracted: dict[str, np.ndarray] = {}
-    with _GRIB_LOCK:
-        datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={"indexpath": ""})
-        try:
-            for ds in datasets:
-                lat_c = "latitude" if "latitude" in ds.coords else "lat"
-                lon_c = "longitude" if "longitude" in ds.coords else "lon"
-                lats, lons = ds[lat_c].values, ds[lon_c].values
-                for vname in ds.data_vars:
-                    da = ds[vname]
-                    cf = da.attrs.get("GRIB_shortName", vname).lower()
-                    level_type = da.attrs.get("GRIB_typeOfLevel", "")
-                    if "isobaricInhPa" in da.dims:
-                        for lvl in np.atleast_1d(da.coords["isobaricInhPa"].values):
-                            arr2d = np.squeeze(da.sel(isobaricInhPa=lvl).values)
-                            if arr2d.ndim == 2:
-                                key = f"{'gh' if cf in ('gh', 'z') else cf}{int(lvl)}"
-                                extracted[key] = _interp_to_india_south_up(arr2d, lats, lons)
-                        continue
-                    arr = np.squeeze(da.values)
-                    if arr.ndim != 2:
-                        continue
-                    level = da.attrs.get("GRIB_level", None)
-                    key = cf
-                    if cf in ("u", "v") and level is not None:
-                        key = f"{cf}{int(level)}"
-                    elif cf in ("gh", "z") and level is not None:
-                        key = f"gh{int(level)}"
-                    elif cf in ("tp", "apcp") and level_type == "surface":
-                        key = "tp"
-                    extracted[key] = _interp_to_india_south_up(arr, lats, lons)
-        finally:
-            for ds in datasets:
-                ds.close()
-    return extracted
-
-
 def fetch_gfs_cycle(init_dt: datetime.datetime, tmp_dir: Path) -> np.ndarray:
-    """Download one 10-day GFS 0.25deg cycle from NOAA S3 and assemble [1, 10, 10, 128, 128]."""
+    """Download and validate one 10-day GFS 0.25deg cycle as `[1, 10, 10, 128, 128]`.
+
+    Enforces exact cumulative `APCP` `stepRange`, metadata-driven unit conversion,
+    grid monotonicity/coverage, strict required fields (no silent zero substitution),
+    and validated daily precipitation deaccumulation.
+    """
     dstr = init_dt.strftime("%Y%m%d")
     cyc = f"{init_dt.hour:02d}"
     X_phys = np.zeros((T, C, H, W), dtype=np.float32)
@@ -161,24 +102,58 @@ def fetch_gfs_cycle(init_dt: datetime.datetime, tmp_dir: Path) -> np.ndarray:
             f"gfs.t{cyc}z.pgrb2.0p25.f{fhr:03d}"
         )
         grib_f = tmp_dir / f"gfs_{dstr}_{cyc}z_f{fhr:03d}.grib2"
+        ctx = f"{dstr}_{cyc}z_f{fhr:03d}"
         try:
-            if not _fetch_idx_grib_subset(url, _gfs_patterns_for_lead(lead_day), grib_f):
+            if not _fetch_idx_grib_subset(url, gfs_patterns_for_lead(lead_day), grib_f):
                 raise RuntimeError(f"GFS .idx fetch failed: {url}")
-            vmap = _read_grib_vars(grib_f)
-            t2m = vmap.get("2t", vmap.get("t2m"))
-            tp_cum = np.maximum(vmap.get("tp", np.zeros((H, W), dtype=np.float32)), 0.0)
-            z500 = vmap.get("gh500", vmap.get("gh"))
-            u850, v850 = vmap.get("u850"), vmap.get("v850")
-            cape = np.maximum(vmap.get("cape", np.zeros((H, W), dtype=np.float32)), 0.0)
-            prmsl = vmap.get("prmsl", vmap.get("msl"))
-            u250, v250 = vmap.get("u250"), vmap.get("v250")
-            if any(a is None for a in (t2m, z500, u850, v850, prmsl, u250, v250)):
-                raise RuntimeError(f"Missing GRIB vars for {dstr} f{fhr:03d}: {list(vmap)}")
-            mslp = prmsl / 100.0 if np.nanmean(prmsl) > 2000.0 else prmsl
+
+            records = read_grib_records(
+                grib_f,
+                source_key=url,
+                expected_apcp_range=(0, fhr),
+            )
+
+            t2m_rec = select_required_field(records, ("2t", "t2m"), context=ctx)
+            tp_rec = select_required_field(records, ("tp",), context=ctx)
+            z500_rec = select_required_field(records, ("gh500", "gh"), context=ctx)
+            u850_rec = select_required_field(records, ("u850",), context=ctx)
+            v850_rec = select_required_field(records, ("v850",), context=ctx)
+            cape_rec = select_required_field(records, ("cape",), context=ctx)
+            prmsl_rec = select_required_field(records, ("prmsl", "msl"), context=ctx)
+            u250_rec = select_required_field(records, ("u250",), context=ctx)
+            v250_rec = select_required_field(records, ("v250",), context=ctx)
+
+            t2m = convert_temperature_to_k(
+                regrid_to_india_south_up(t2m_rec.values, t2m_rec.lats, t2m_rec.lons),
+                t2m_rec.units,
+            )
+            tp_cum = convert_precip_to_mm(
+                regrid_to_india_south_up(tp_rec.values, tp_rec.lats, tp_rec.lons),
+                tp_rec.units,
+            )
+            z500 = convert_geopotential_to_gpm(
+                regrid_to_india_south_up(z500_rec.values, z500_rec.lats, z500_rec.lons),
+                z500_rec.units,
+            )
+            u850 = regrid_to_india_south_up(u850_rec.values, u850_rec.lats, u850_rec.lons)
+            v850 = regrid_to_india_south_up(v850_rec.values, v850_rec.lats, v850_rec.lons)
+            cape = np.maximum(
+                regrid_to_india_south_up(cape_rec.values, cape_rec.lats, cape_rec.lons),
+                np.float32(0.0),
+            )
+            mslp = convert_pressure_to_hpa(
+                regrid_to_india_south_up(prmsl_rec.values, prmsl_rec.lats, prmsl_rec.lons),
+                prmsl_rec.units,
+            )
+            u250 = regrid_to_india_south_up(u250_rec.values, u250_rec.lats, u250_rec.lons)
+            v250 = regrid_to_india_south_up(v250_rec.values, v250_rec.lats, v250_rec.lons)
+
             ws850 = np.sqrt(u850**2 + v850**2)
-            z500_anom = z500 - 5820.0
+            z500_anom = z500 - np.float32(5820.0)
             shear = np.sqrt((u250 - u850) ** 2 + (v250 - v850) ** 2)
             stack = np.stack([t2m, tp_cum, z500, u850, v850, ws850, cape, mslp, z500_anom, shear], axis=0)
+            if not np.isfinite(stack).all():
+                raise ValueError(f"Non-finite values in extracted GFS stack for {ctx}")
             return lead_idx, stack.astype(np.float32)
         finally:
             grib_f.unlink(missing_ok=True)
@@ -187,9 +162,7 @@ def fetch_gfs_cycle(init_dt: datetime.datetime, tmp_dir: Path) -> np.ndarray:
         for lead_idx, stack in ex.map(_one_lead, range(T)):
             X_phys[lead_idx] = stack
 
-    tp_cum_all = X_phys[:, 1].copy()
-    for d_idx in range(1, T):
-        X_phys[d_idx, 1] = np.maximum(tp_cum_all[d_idx] - tp_cum_all[d_idx - 1], 0.0)
+    X_phys[:, 1] = deaccumulate_daily_precip(X_phys[:, 1])
     return np.expand_dims(X_phys, axis=0)
 
 

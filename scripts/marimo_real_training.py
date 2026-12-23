@@ -532,13 +532,16 @@ def _(
             (":VGRD:250 mb:", "v250"),
         ]
 
-    GEFS_SPREAD_PATTERNS = [
-        (":TMP:2 m above ground:", "t2m"),
-        (":APCP:surface:", "tp"),
-        (":HGT:500 mb:", "z500"),
-        (":UGRD:850 mb:", "u850"),
-        (":VGRD:850 mb:", "v850"),
-    ]
+    def _gefs_spread_patterns_for_lead(lead_day: int):
+        fhr = lead_day * 24
+        # Verified on NOAA S3: GEFS gespr carries 6h APCP spread, not 24h cumulative spread.
+        return [
+            (f":TMP:2 m above ground:{fhr} hour fcst:ens std dev", "t2m"),
+            (f":APCP:surface:{fhr - 6}-{fhr} hour acc fcst:ens std dev", "tp_6h_spread"),
+            (f":HGT:500 mb:{fhr} hour fcst:ens std dev", "z500"),
+            (f":UGRD:850 mb:{fhr} hour fcst:ens std dev", "u850"),
+            (f":VGRD:850 mb:{fhr} hour fcst:ens std dev", "v850"),
+        ]
 
     def _unpack_if_archive(filepath: Path):
         if not filepath.exists():
@@ -585,24 +588,87 @@ def _(
         raise KeyError(f"Missing coord from {candidates}, got {list(ds.coords)}")
 
     def _interp_to_india_south_up(field_2d: np.ndarray, lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
-        """Regrid any [lat, lon] field onto exact [128, 128] south-up LAT_GRID x LON_GRID."""
+        """Regrid any [lat, lon] field onto exact [128, 128] south-up LAT_GRID x LON_GRID without silent extrapolation."""
         arr = np.asarray(field_2d, dtype=np.float32)
         la = np.asarray(lats, dtype=np.float64)
         lo = np.asarray(lons, dtype=np.float64)
-        # Convert 0..360 longitudes if needed
+        if arr.ndim != 2 or arr.shape != (la.size, lo.size):
+            raise ValueError(f"Field shape {arr.shape} mismatches coords ({la.size}, {lo.size})")
         if lo.max() > 180.0 and LAMBDA_MIN >= 0.0:
             lo = np.where(lo > 180.0, lo - 360.0, lo)
-        if la[0] > la[-1]:
-            la = la[::-1]
-            arr = arr[::-1, :]
-        if lo[0] > lo[-1]:
-            order = np.argsort(lo)
+        if la.size >= 2:
+            diffs = np.diff(la)
+            if np.all(diffs < 0):
+                la = la[::-1]
+                arr = arr[::-1, :]
+            elif not np.all(diffs > 0):
+                raise ValueError("Latitude coordinate vector is not strictly monotonic")
+        if lo.size >= 2:
+            order = np.argsort(lo, kind="mergesort")
             lo = lo[order]
             arr = arr[:, order]
-        interp = RegularGridInterpolator((la, lo), arr, method="linear", bounds_error=False, fill_value=None)
+            if not np.all(np.diff(lo) > 0):
+                raise ValueError("Longitude coordinate vector contains duplicates")
+        if la[0] > float(LAT_GRID.min()) + 1e-5 or la[-1] < float(LAT_GRID.max()) - 1e-5:
+            raise ValueError(f"Latitude [{la[0]:.2f}, {la[-1]:.2f}] does not cover India domain")
+        if lo[0] > float(LON_GRID.min()) + 1e-5 or lo[-1] < float(LON_GRID.max()) - 1e-5:
+            raise ValueError(f"Longitude [{lo[0]:.2f}, {lo[-1]:.2f}] does not cover India domain")
+        interp = RegularGridInterpolator((la, lo), arr, method="linear", bounds_error=False, fill_value=np.nan)
         yy, xx = np.meshgrid(LAT_GRID, LON_GRID, indexing="ij")
         pts = np.stack([yy.ravel(), xx.ravel()], axis=-1)
-        return interp(pts).reshape(H, W).astype(np.float32)
+        out = interp(pts).reshape(H, W).astype(np.float32)
+        if not np.isfinite(out).all():
+            raise ValueError("Regridded field contains non-finite values")
+        return out
+
+    def _parse_step_range_hours(step_range) -> tuple[int, int]:
+        s = str(step_range).strip()
+        if "-" in s:
+            a, b = s.split("-", 1)
+            return int(a.strip()), int(b.strip())
+        hr = int(s)
+        return hr, hr
+
+    def _convert_units(arr: np.ndarray, units: str, kind: str) -> np.ndarray:
+        u = str(units or "").strip().lower().replace("**", "^")
+        if kind == "pressure":
+            if u in {"pa", "pascal", "pascals"}:
+                return (arr / np.float32(100.0)).astype(np.float32)
+            if u in {"hpa", "mb", "millibar", "hectopascal"}:
+                return arr.astype(np.float32)
+        elif kind == "precip":
+            if u in {"kg m^-2", "kg m-2", "kg/m^2", "kg/m2", "mm"}:
+                return arr.astype(np.float32)
+            if u in {"m", "meter", "meters"}:
+                return (arr * np.float32(1000.0)).astype(np.float32)
+        elif kind == "geopotential":
+            if u in {"gpm", "m"}:
+                return arr.astype(np.float32)
+            if u in {"m^2 s^-2", "m2 s-2", "j kg^-1", "j kg-1"}:
+                return (arr / np.float32(9.80665)).astype(np.float32)
+        elif kind == "temperature":
+            if u in {"k", "kelvin"}:
+                return arr.astype(np.float32)
+            if u in {"c", "degc", "celsius"}:
+                return (arr + np.float32(273.15)).astype(np.float32)
+        raise ValueError(f"Unsupported {kind} unit '{units}'")
+
+    def _deaccumulate_daily_precip(tp_cum_all: np.ndarray, tol_mm: float = 0.1, max_reset_mm: float = 1.0) -> np.ndarray:
+        if not np.isfinite(tp_cum_all).all():
+            raise ValueError("Non-finite values in cumulative GFS precipitation")
+        if float(tp_cum_all[0].min()) < -max_reset_mm:
+            raise ValueError(f"Negative Day 1 cumulative precip: {float(tp_cum_all[0].min()):.3f} mm")
+        daily = np.empty_like(tp_cum_all, dtype=np.float32)
+        daily[0] = np.maximum(tp_cum_all[0], np.float32(0.0))
+        for d_idx in range(1, tp_cum_all.shape[0]):
+            diff = tp_cum_all[d_idx] - tp_cum_all[d_idx - 1]
+            min_diff = float(diff.min())
+            if min_diff < -tol_mm:
+                raise ValueError(
+                    f"Precipitation reset/corruption at lead day {d_idx + 1}: diff={min_diff:.3f} mm"
+                )
+            daily[d_idx] = np.maximum(diff, np.float32(0.0))
+        return daily
 
     def _fetch_idx_grib_subset(base_url: str, patterns, tmp_grib: Path) -> bool:
         """Download ONLY matching GRIB2 messages using NOAA .idx byte-range requests."""
@@ -641,11 +707,41 @@ def _(
                 out_f.write(r_bin.content)
         return True
 
-    def _read_grib_vars(grib_path: Path) -> dict:
+    def _read_raw_apcp_step_ranges(grib_path: Path):
+        if not grib_path.is_file():
+            return []
+        try:
+            import eccodes
+        except Exception:
+            return []
+        out = []
+        with open(grib_path, "rb") as fh:
+            while True:
+                gid = eccodes.codes_grib_new_from_file(fh)
+                if gid is None:
+                    break
+                try:
+                    sn = str(eccodes.codes_get(gid, "shortName")).lower()
+                    if sn in ("tp", "apcp"):
+                        out.append(str(eccodes.codes_get(gid, "stepRange")))
+                finally:
+                    eccodes.codes_release(gid)
+        return out
+
+    def _read_grib_vars(grib_path: Path, expected_apcp_range=None) -> tuple[dict, dict]:
         import cfgrib
+
+        raw_apcp = _read_raw_apcp_step_ranges(grib_path) if expected_apcp_range is not None else []
+        if expected_apcp_range is not None and raw_apcp:
+            for rr in raw_apcp:
+                if _parse_step_range_hours(rr) != expected_apcp_range:
+                    raise ValueError(
+                        f"APCP binary GRIB2 stepRange mismatch: expected {expected_apcp_range}, got '{rr}'"
+                    )
 
         datasets = cfgrib.open_datasets(str(grib_path), backend_kwargs={"indexpath": ""})
         extracted = {}
+        units_map = {}
         try:
             for ds in datasets:
                 lat_c = "latitude" if "latitude" in ds.coords else "lat"
@@ -656,12 +752,15 @@ def _(
                     da = ds[vname]
                     cf = da.attrs.get("GRIB_shortName", vname).lower()
                     level_type = da.attrs.get("GRIB_typeOfLevel", "")
+                    step_range = str(da.attrs.get("GRIB_stepRange", ""))
+                    u = str(da.attrs.get("units", da.attrs.get("GRIB_units", "")))
                     if "isobaricInhPa" in da.dims:
                         for lvl in np.atleast_1d(da.coords["isobaricInhPa"].values):
                             arr2d = np.squeeze(da.sel(isobaricInhPa=lvl).values)
                             if arr2d.ndim == 2:
                                 key = f"{'gh' if cf in ('gh', 'z') else cf}{int(lvl)}"
                                 extracted[key] = _interp_to_india_south_up(arr2d, lats, lons)
+                                units_map[key] = u
                         continue
                     arr = np.squeeze(da.values)
                     if arr.ndim != 2:
@@ -674,14 +773,22 @@ def _(
                         key = f"gh{int(level)}"
                     elif cf in ("tp", "apcp") and level_type == "surface":
                         key = "tp"
+                        if expected_apcp_range is not None:
+                            if not step_range and raw_apcp:
+                                step_range = raw_apcp[0]
+                            if _parse_step_range_hours(step_range) != expected_apcp_range:
+                                raise ValueError(
+                                    f"APCP stepRange mismatch: expected {expected_apcp_range}, got '{step_range}'"
+                                )
                     extracted[key] = _interp_to_india_south_up(arr, lats, lons)
+                    units_map[key] = u
         finally:
             for ds in datasets:
                 ds.close()
-        return extracted
+        return extracted, units_map
 
     def _fetch_gfs_cycle(init_date, tmp_dir: Path):
-        """Download & parse 10-day GFS 12Z forecast into [10, 10, 128, 128] south-up physical units."""
+        """Download & validate 10-day GFS 12Z forecast into [10, 10, 128, 128] south-up physical units."""
         dstr = init_date.strftime("%Y%m%d")
         X_phys = np.zeros((T, C, H, W), dtype=np.float32)
 
@@ -702,26 +809,29 @@ def _(
                         break
                 if not ok:
                     return lead_idx, None
-                vmap = _read_grib_vars(grib_f)
-                t2m = vmap.get("2t", vmap.get("t2m"))
-                tp_cum = np.maximum(vmap.get("tp", np.zeros((H, W), dtype=np.float32)), 0.0)
-                z500 = vmap.get("gh500", vmap.get("gh"))
-                u850 = vmap.get("u850")
-                v850 = vmap.get("v850")
-                cape = np.maximum(vmap.get("cape", np.zeros((H, W), dtype=np.float32)), 0.0)
-                prmsl = vmap.get("prmsl", vmap.get("msl"))
-                u250 = vmap.get("u250")
-                v250 = vmap.get("v250")
-                if any(a is None for a in (t2m, z500, u850, v850, prmsl, u250, v250)):
+                vmap, umap = _read_grib_vars(grib_f, expected_apcp_range=(0, fhr))
+                t2m_key = "2t" if "2t" in vmap else "t2m"
+                prmsl_key = "prmsl" if "prmsl" in vmap else "msl"
+                z500_key = "gh500" if "gh500" in vmap else "gh"
+                req = (t2m_key, "tp", z500_key, "u850", "v850", "cape", prmsl_key, "u250", "v250")
+                if any(k not in vmap for k in req):
                     return lead_idx, None
 
-                mslp = prmsl / 100.0 if np.nanmean(prmsl) > 2000.0 else prmsl
+                t2m = _convert_units(vmap[t2m_key], umap[t2m_key], "temperature")
+                tp_cum = _convert_units(vmap["tp"], umap["tp"], "precip")
+                z500 = _convert_units(vmap[z500_key], umap[z500_key], "geopotential")
+                u850, v850 = vmap["u850"], vmap["v850"]
+                cape = np.maximum(vmap["cape"], 0.0)
+                mslp = _convert_units(vmap[prmsl_key], umap[prmsl_key], "pressure")
+                u250, v250 = vmap["u250"], vmap["v250"]
                 ws850 = np.sqrt(u850**2 + v850**2)
                 z500_anom = z500 - 5820.0
                 shear = np.sqrt((u250 - u850) ** 2 + (v250 - v850) ** 2)
                 stack = np.stack(
                     [t2m, tp_cum, z500, u850, v850, ws850, cape, mslp, z500_anom, shear], axis=0
                 ).astype(np.float32)
+                if not np.isfinite(stack).all():
+                    raise ValueError(f"Non-finite values in GFS {dstr} f{fhr:03d}")
                 return lead_idx, stack
             finally:
                 grib_f.unlink(missing_ok=True)
@@ -734,19 +844,17 @@ def _(
                 return None
             X_phys[lead_idx] = stack
 
-        # Convert cumulative 0..d-day APCP into exact 24h precipitation (day d - day d-1)
-        tp_cum_all = X_phys[:, 1].copy()
-        for d_idx in range(1, T):
-            X_phys[d_idx, 1] = np.maximum(tp_cum_all[d_idx] - tp_cum_all[d_idx - 1], 0.0)
+        X_phys[:, 1] = _deaccumulate_daily_precip(X_phys[:, 1])
         return X_phys
 
     def _fetch_gefs_spread_cycle(init_date, tmp_dir: Path):
-        """Download GEFS ensemble spread (gespr) for [10, 4, 128, 128] matching VAR_CODES."""
+        """Download GEFS ensemble spread (gespr) for [10, 4, 128, 128] matching VAR_CODES (NaN when unavailable)."""
         dstr = init_date.strftime("%Y%m%d")
         spr_cube = np.full((T, V, H, W), np.nan, dtype=np.float32)
 
         def _one_lead(lead_idx):
-            fhr = (lead_idx + 1) * 24
+            lead_day = lead_idx + 1
+            fhr = lead_day * 24
             urls = [
                 f"https://noaa-gefs-pds.s3.amazonaws.com/gefs.{dstr}/12/atmos/pgrb2ap5/gespr.t12z.pgrb2a.0p50.f{fhr:03d}",
                 f"https://noaa-gefs-pds.s3.amazonaws.com/gefs.{dstr}/12/pgrb2ap5/gespr.t12z.pgrb2a.0p50.f{fhr:03d}",
@@ -755,21 +863,30 @@ def _(
             try:
                 ok = False
                 for u in urls:
-                    if _fetch_idx_grib_subset(u, GEFS_SPREAD_PATTERNS, grib_f):
+                    if _fetch_idx_grib_subset(u, _gefs_spread_patterns_for_lead(lead_day), grib_f):
                         ok = True
                         break
                 if not ok:
                     return lead_idx, None
-                vmap = _read_grib_vars(grib_f)
+                vmap, _ = _read_grib_vars(grib_f, expected_apcp_range=(fhr - 6, fhr))
                 t2m_s = vmap.get("2t", vmap.get("t2m"))
-                tp_s = vmap.get("tp", np.zeros((H, W), dtype=np.float32))
+                tp_s = vmap.get("tp")
                 z500_s = vmap.get("gh500", vmap.get("gh"))
-                u850_s = vmap.get("u850", np.zeros((H, W), dtype=np.float32))
-                v850_s = vmap.get("v850", np.zeros((H, W), dtype=np.float32))
-                if t2m_s is None or z500_s is None:
+                u850_s = vmap.get("u850")
+                v850_s = vmap.get("v850")
+                if t2m_s is None and z500_s is None and tp_s is None and (u850_s is None or v850_s is None):
                     return lead_idx, None
-                ws850_s = np.sqrt(u850_s**2 + v850_s**2)
-                return lead_idx, np.stack([t2m_s, tp_s, z500_s, ws850_s], axis=0).astype(np.float32)
+                out = np.full((V, H, W), np.nan, dtype=np.float32)
+                if t2m_s is not None:
+                    out[0] = t2m_s
+                if tp_s is not None:
+                    # Explicit 6-hour GEFS APCP spread (NOT 24h accumulation spread)
+                    out[1] = tp_s
+                if z500_s is not None:
+                    out[2] = z500_s
+                if u850_s is not None and v850_s is not None:
+                    out[3] = np.sqrt(u850_s**2 + v850_s**2)
+                return lead_idx, out
             finally:
                 grib_f.unlink(missing_ok=True)
 
@@ -865,16 +982,27 @@ def _(
             t2m = _interp_to_india_south_up(t2m_raw, lats_sub, lons_sub)
 
             if ti_12z - ti_start == 23:
-                tp_24_raw = wzg["total_precipitation"][ti_start : ti_12z + 1, lat_slice, lon_slice]
+                tp_24_raw = np.asarray(
+                    wzg["total_precipitation"][ti_start : ti_12z + 1, lat_slice, lon_slice],
+                    dtype=np.float32,
+                )
             else:
                 tp_24_raw = np.stack(
                     [
-                        wzg["total_precipitation"][_t_idx(dt_12z - datetime.timedelta(hours=hb)), lat_slice, lon_slice]
-                        for hb in range(24)
+                        np.asarray(
+                            wzg["total_precipitation"][_t_idx(dt_12z - datetime.timedelta(hours=hb)), lat_slice, lon_slice],
+                            dtype=np.float32,
+                        )
+                        for hb in range(23, -1, -1)
                     ],
                     axis=0,
                 )
-            tp_sum = np.maximum(np.nansum(tp_24_raw, axis=0) * 1000.0, 0.0)
+            if tp_24_raw.shape[0] != 24 or not np.isfinite(tp_24_raw).all():
+                raise ValueError(f"ERA5 24h precip incomplete/non-finite for {vd.isoformat()}")
+            tp_24_mm = tp_24_raw * np.float32(1000.0)
+            if float(tp_24_mm.min()) < -0.1:
+                raise ValueError(f"ERA5 negative precip {float(tp_24_mm.min()):.3f} mm on {vd.isoformat()}")
+            tp_sum = np.sum(np.maximum(tp_24_mm, np.float32(0.0)), axis=0, dtype=np.float32)
             tp_mm = _interp_to_india_south_up(tp_sum, lats_sub, lons_sub)
 
             z500_raw = np.asarray(wzg["geopotential"][ti_12z, lvl_500, lat_slice, lon_slice], dtype=np.float32) / 9.80665

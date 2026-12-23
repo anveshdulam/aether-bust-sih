@@ -37,7 +37,7 @@ backend/data_storage/
 backend/artifacts/
 
 # Ignore local data processing folders
-data/
+/data/
 backend/data_storage/
 backend/data/
 
