@@ -1537,7 +1537,7 @@ def _(
             _sigma = NORM_SIGMA.reshape(1, C, 1, 1)
 
             def _run_split(dirs):
-                probs_l, yb_l, ye_l, spr_l, dates_l = [], [], [], [], []
+                probs_l, errs_l, yb_l, ye_l, spr_l, dates_l = [], [], [], [], [], []
                 for d_str in dirs:
                     d = Path(d_str)
                     x = np.load(d / "X.npy").astype(np.float32)
@@ -1549,34 +1549,53 @@ def _(
                         xt = torch.from_numpy(x).unsqueeze(0).to(_device)
                         out = _model(xt)
                         pb = out["bust"].squeeze(0).float().cpu().numpy()
+                        pe = out.get("error", out.get("err")).squeeze(0).float().cpu().numpy()
                     probs_l.append(pb)
+                    errs_l.append(pe)
                     yb_l.append(yb)
                     ye_l.append(ye)
                     dates_l.append(d.name.replace("real_", ""))
                     spr_path = d / "gefs_spread.npy"
                     spr_l.append(np.load(spr_path).astype(np.float32) if spr_path.exists() else None)
-                return np.stack(probs_l), np.stack(yb_l), np.stack(ye_l), spr_l, dates_l
+                return np.stack(probs_l), np.stack(errs_l), np.stack(yb_l), np.stack(ye_l), spr_l, dates_l
 
             _cal_dirs = staging_summary["splits"].get("calibration") or []
             _test_dirs = staging_summary["splits"].get("test") or []
             if not _cal_dirs or not _test_dirs:
                 raise RuntimeError("Missing required calibration or test split; silent substitution is forbidden.")
 
-            _vp, _vyb, _, _vspr, _ = _run_split(_cal_dirs)
-            _tp, _tyb, _tye, _tspr, _tdates = _run_split(_test_dirs)
+            _vp, _ve_hat, _vyb, _, _vspr, _ = _run_split(_cal_dirs)
+            _tp, _te_hat, _tyb, _tye, _tspr, _tdates = _run_split(_test_dirs)
 
-            # 1. Constrained Per-Variable Platt Scaling (a * logit + b, a >= 0.05) fit on 2022 Val
-            # Guarantees monotonicity (never inverts probabilities on rare targets) and dampens extreme tail overconfidence
+            # 1. Reproducible Stratified Per-Variable Platt Scaling (a * logit + b, a >= 0.05)
+            # Fit strictly on dedicated calibration split; records convergence, bound hits & wider-bound sensitivity
             _platt_params = {}
+            _platt_diag = {"sampling": "stratified_by_cycle_and_lead_day", "seed": 42, "variables": {}}
             _tp_cal = np.empty_like(_tp)
+            _n_cal, _t_cal = _vp.shape[0], _vp.shape[1]
+            _max_platt_samples = 200_000
             for _vi, _vname in enumerate(VAR_CODES):
                 _p_v = np.clip(_vp[:, :, _vi].ravel(), 1e-6, 1.0 - 1e-6).astype(np.float64)
-                _y_v = _vyb[:, :, _vi].ravel().astype(np.float64)
+                _y_v = (_vyb[:, :, _vi].ravel() > 0.5).astype(np.float64)
                 _logits_v = np.log(_p_v / (1.0 - _p_v))
 
                 if 0 < _y_v.sum() < _y_v.size:
-                    _lg_sub = _logits_v[::8]
-                    _y_sub = _y_v[::8]
+                    _rng_p = np.random.default_rng(42 + _vi)
+                    _n_strata = max(_n_cal * _t_cal, 1)
+                    if _y_v.size <= _max_platt_samples:
+                        _idx_s = np.arange(_y_v.size, dtype=np.int64)
+                    elif _y_v.size % _n_strata == 0:
+                        _ps = _y_v.size // _n_strata
+                        _q = max(1, _max_platt_samples // _n_strata)
+                        _idx_s = np.sort(np.concatenate([
+                            _rng_p.choice(np.arange(_s * _ps, (_s + 1) * _ps, dtype=np.int64), size=min(_q, _ps), replace=False)
+                            for _s in range(_n_strata)
+                        ]))
+                    else:
+                        _idx_s = np.sort(_rng_p.choice(_y_v.size, size=_max_platt_samples, replace=False))
+
+                    _lg_sub = _logits_v[_idx_s]
+                    _y_sub = _y_v[_idx_s]
 
                     def _platt_obj(_ab, _x=_lg_sub, _y=_y_sub):
                         _z = np.clip(_ab[0] * _x + _ab[1], -30.0, 30.0)
@@ -1589,9 +1608,29 @@ def _(
                         bounds=[(0.05, 2.5), (-8.0, 2.0)],
                         method="L-BFGS-B",
                     )
+                    _res_w = scipy_minimize(
+                        _platt_obj,
+                        x0=np.array([1.0, 0.0]),
+                        bounds=[(0.05, 6.0), (-12.0, 4.0)],
+                        method="L-BFGS-B",
+                    )
                     _a, _b = float(_res.x[0]), float(_res.x[1])
+                    _platt_diag["variables"][_vname] = {
+                        "sample_count": int(_idx_s.size),
+                        "optimizer_success": bool(_res.success),
+                        "optimizer_message": str(_res.message),
+                        "iterations": int(_res.nit),
+                        "a_hit_upper_bound": bool(_a >= 2.5 - 1e-4),
+                        "a_hit_lower_bound": bool(_a <= 0.05 + 1e-4),
+                        "wide_bound_sensitivity": {
+                            "a": round(float(_res_w.x[0]), 4),
+                            "b": round(float(_res_w.x[1]), 4),
+                            "optimizer_success": bool(_res_w.success),
+                        },
+                    }
                 else:
                     _a, _b = 1.0, 0.0
+                    _platt_diag["variables"][_vname] = {"skipped": True}
                 _platt_params[_vname] = {"a": round(_a, 4), "b": round(_b, 4)}
 
                 _p_t = np.clip(_tp[:, :, _vi], 1e-6, 1.0 - 1e-6)
@@ -1633,29 +1672,36 @@ def _(
                                 )[:, 1]
                             _gefs_p[_ti, :, _vi] = _pred_flat.reshape(T, _tx.shape[1], _tx.shape[2])
 
-            def _score_model(y_true, y_prob):
+            def _score_model(y_true, y_prob, ref_rate=None):
                 _m = np.isfinite(y_prob)
                 if not _m.any():
                     return None
-                _yt = y_true[_m]
-                _yp = np.clip(y_prob[_m], 0.0, 1.0)
+                _yt = (y_true[_m] > 0.5).astype(np.float64)
+                _yp = np.clip(y_prob[_m], 0.0, 1.0).astype(np.float64)
                 _br = float(brier_score_loss(_yt, _yp))
                 _base = float(_yt.mean())
-                _br_clim = _base * (1.0 - _base)
-                _bss = 1.0 - (_br / max(_br_clim, 1e-12))
+                _ref = float(ref_rate) if ref_rate is not None else _base
+                _br_ref = float(np.mean((_yt - _ref) ** 2))
+                _bss = 1.0 - (_br / max(_br_ref, 1e-12))
+                _br_oracle = _base * (1.0 - _base)
+                _bss_oracle = 1.0 - (_br / max(_br_oracle, 1e-12))
                 _pr = float(average_precision_score(_yt, _yp)) if 0 < _yt.sum() < _yt.size else 0.0
                 _auc = float(roc_auc_score(_yt, _yp)) if 0 < _yt.sum() < _yt.size else 0.5
                 return {
                     "base_rate": round(_base, 4),
+                    "reference_rate": round(_ref, 4),
+                    "reference_source": "train_climatology" if ref_rate is not None else "test_oracle",
                     "pr_auc": round(_pr, 4),
                     "auroc": round(_auc, 4),
                     "brier": round(_br, 4),
                     "bss": round(_bss, 4),
+                    "bss_oracle_test": round(_bss_oracle, 4),
                 }
 
             _summary_rows = []
             for _vi, _vname in enumerate(VAR_CODES):
-                _clim_prob = np.full_like(_tyb[:, :, _vi], float(_train_rates.get(_vname, _vyb[:, :, _vi].mean())))
+                _tr_ref = float(_train_rates.get(_vname, _vyb[:, :, _vi].mean()))
+                _clim_prob = np.full_like(_tyb[:, :, _vi], _tr_ref)
                 for _mname, _preds in [
                     ("Climatology", _clim_prob),
                     ("Persistence", _pers_p[:, :, _vi]),
@@ -1663,26 +1709,71 @@ def _(
                     ("BustNet (Raw)", _tp[:, :, _vi]),
                     ("BustNet (Calibrated)", _tp_cal[:, :, _vi]),
                 ]:
-                    _sc = _score_model(_tyb[:, :, _vi], _preds)
+                    _sc = _score_model(_tyb[:, :, _vi], _preds, ref_rate=_tr_ref)
                     if _sc:
                         _summary_rows.append({"variable": _vname, "model": _mname, **_sc})
 
-            # Reliability diagram bins (10 uniform bins on calibrated BustNet aggregate)
-            _rel_bins = []
-            _yt_all = _tyb.ravel()
-            _yp_all = _tp_cal.ravel()
-            for _bi in range(10):
-                _lo, _hi = _bi * 0.1, (_bi + 1) * 0.1
-                _mask = (_yp_all >= _lo) & (_yp_all < _hi if _bi < 9 else _yp_all <= _hi)
-                if _mask.any():
-                    _rel_bins.append(
-                        {
+            # Per-variable & pooled reliability diagram bins + ECE
+            def _rel_stats(_yt_arr, _yp_arr):
+                _ytf = (_yt_arr.ravel() > 0.5).astype(np.float64)
+                _ypf = np.clip(_yp_arr.ravel(), 0.0, 1.0).astype(np.float64)
+                _bins = []
+                _ece = 0.0
+                for _bi in range(10):
+                    _lo, _hi = _bi * 0.1, (_bi + 1) * 0.1
+                    _mask = (_ypf >= _lo) & (_ypf < _hi if _bi < 9 else _ypf <= _hi)
+                    if _mask.any():
+                        _cnt = int(_mask.sum())
+                        _mp = float(_ypf[_mask].mean())
+                        _ef = float(_ytf[_mask].mean())
+                        _ece += (_cnt / max(_ytf.size, 1)) * abs(_ef - _mp)
+                        _bins.append({
                             "bin": f"{_lo:.1f}-{_hi:.1f}",
-                            "count": int(_mask.sum()),
-                            "mean_pred": round(float(_yp_all[_mask].mean()), 4),
-                            "empirical_freq": round(float(_yt_all[_mask].mean()), 4),
-                        }
-                    )
+                            "count": _cnt,
+                            "mean_pred": round(_mp, 4),
+                            "empirical_freq": round(_ef, 4),
+                        })
+                return {"ece": round(float(_ece), 4), "bins": _bins}
+
+            _rel_by_var = {
+                _vname: _rel_stats(_tyb[:, :, _vi], _tp_cal[:, :, _vi])
+                for _vi, _vname in enumerate(VAR_CODES)
+            }
+            _rel_pooled = _rel_stats(_tyb, _tp_cal)
+            _rel_bins = _rel_pooled["bins"]
+
+            # Error-magnitude regression metrics (per variable)
+            _reg_metrics = {}
+            for _vi, _vname in enumerate(VAR_CODES):
+                _diff = (_te_hat[:, :, _vi] - _tye[:, :, _vi]).ravel().astype(np.float64)
+                _ok = np.isfinite(_diff)
+                if _ok.any():
+                    _d = _diff[_ok]
+                    _reg_metrics[_vname] = {
+                        "mae": round(float(np.mean(np.abs(_d))), 4),
+                        "rmse": round(float(np.sqrt(np.mean(_d ** 2))), 4),
+                        "bias": round(float(np.mean(_d)), 4),
+                    }
+
+            # Operational metrics at predeclared thresholds (per variable)
+            _op_metrics = {}
+            for _vi, _vname in enumerate(VAR_CODES):
+                _rows_op = []
+                _ytv = (_tyb[:, :, _vi].ravel() > 0.5)
+                _ypv = np.clip(_tp_cal[:, :, _vi].ravel(), 0.0, 1.0)
+                for _thr in (0.20, 0.35, 0.50, 0.70):
+                    _pp = _ypv >= _thr
+                    _tp_c = int((_pp & _ytv).sum())
+                    _fp_c = int((_pp & ~_ytv).sum())
+                    _fn_c = int((~_pp & _ytv).sum())
+                    _rows_op.append({
+                        "threshold": _thr,
+                        "precision": round(_tp_c / max(_tp_c + _fp_c, 1), 4),
+                        "pod_recall": round(_tp_c / max(_tp_c + _fn_c, 1), 4),
+                        "far": round(_fp_c / max(_tp_c + _fp_c, 1), 4),
+                        "csi": round(_tp_c / max(_tp_c + _fp_c + _fn_c, 1), 4),
+                    })
+                _op_metrics[_vname] = _rows_op
 
             # 2023 Held-Out Cyclone & Monsoon Case Studies
             _cal_spec = build_split_calendar(corpus_mode_ui.value)
@@ -1708,13 +1799,22 @@ def _(
 
             eval_report = {
                 "platt_params": _platt_params,
+                "platt_diagnostics": _platt_diag,
+                "independent_unit": "cycle",
                 "test_cycles": len(_test_dirs),
                 "gefs_covered_test_cycles": len(_test_has_gefs),
                 "benchmark_table": _summary_rows,
                 "reliability_bins": _rel_bins,
+                "reliability_by_variable": _rel_by_var,
+                "pooled_ece_diagnostic_only": _rel_pooled["ece"],
+                "regression_metrics": _reg_metrics,
+                "operational_metrics": _op_metrics,
                 "case_studies_2023": _case_rows,
             }
-            (_weights_dir / "calibration.json").write_text(json.dumps({"platt_params": _platt_params}, indent=2), encoding="utf-8")
+            (_weights_dir / "calibration.json").write_text(
+                json.dumps({"platt_params": _platt_params, "diagnostics": _platt_diag}, indent=2),
+                encoding="utf-8",
+            )
             (_weights_dir / "eval_2023_report.json").write_text(json.dumps(eval_report, indent=2), encoding="utf-8")
 
             _dl_row = mo.hstack(

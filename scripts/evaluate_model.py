@@ -25,6 +25,16 @@ from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_s
 from app.constants import C, V, VAR_CODES  # noqa: E402
 from app.ml.architecture import BustNet  # noqa: E402
 from app.ml.calibration import PlattCalibrator  # noqa: E402
+from app.ml.evaluation import (  # noqa: E402
+    DEFAULT_OPERATIONAL_THRESHOLDS,
+    block_bootstrap_ci,
+    compute_operational_metrics,
+    compute_stratified_reliability,
+    evaluate_threshold_sensitivity,
+    score_classification,
+    score_regression,
+)
+from app.ml.schema import load_target_schema  # noqa: E402
 
 
 def _load_norm_stats(path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -35,23 +45,8 @@ def _load_norm_stats(path: Path) -> tuple[np.ndarray, np.ndarray]:
     return mu, sigma
 
 
-def _score(y_true: np.ndarray, y_prob: np.ndarray) -> dict[str, float]:
-    yt = np.asarray(y_true, dtype=np.float32).ravel()
-    yp = np.clip(np.asarray(y_prob, dtype=np.float32).ravel(), 0.0, 1.0)
-    br = float(brier_score_loss(yt, yp))
-    base = float(yt.mean())
-    br_clim = base * (1.0 - base)
-    bss = (1.0 - (br / br_clim)) if br_clim > 1e-9 else float("nan")
-    has_both = 0.0 < float(yt.sum()) < float(yt.size)
-    pr = float(average_precision_score(yt, yp)) if has_both else 0.0
-    auc = float(roc_auc_score(yt, yp)) if has_both else 0.5
-    return {
-        "base_rate": base,
-        "pr_auc": pr,
-        "auroc": auc,
-        "brier": br,
-        "bss": bss,
-    }
+def _score(y_true: np.ndarray, y_prob: np.ndarray, train_rate: float | None = None) -> dict:
+    return score_classification(y_true, y_prob, train_climatology_rate=train_rate)
 
 
 def _find_cycle_dirs(data_dir: Path) -> list[Path]:
@@ -71,6 +66,9 @@ def main() -> int:
     parser.add_argument("--calibration", default=str(BACKEND / "app" / "ml" / "weights" / "calibration.json"))
     parser.add_argument("--norm-stats", default=str(BACKEND / "app" / "ml" / "norm_stats.json"))
     parser.add_argument("--report-json", default=str(BACKEND / "app" / "ml" / "weights" / "eval_2023_report.json"))
+    parser.add_argument("--train-rates-json", default="", help="Optional JSON mapping var->train base rate for operational BSS reference.")
+    parser.add_argument("--out-json", default="", help="Optional path to save full Phase 4 evaluation report JSON.")
+    parser.add_argument("--bootstrap-resamples", type=int, default=200)
     args = parser.parse_args()
 
     weights_path = Path(args.weights)
@@ -101,18 +99,33 @@ def main() -> int:
     print(f"Platt Calib : {'ACTIVE' if calibrator.is_active else 'INACTIVE (raw logits)'}")
 
     mu, sigma = _load_norm_stats(Path(args.norm_stats))
-    raw_probs, cal_probs, y_trues = [], [], []
+    train_rates: dict[str, float] = {}
+    if args.train_rates_json and Path(args.train_rates_json).is_file():
+        train_rates = json.loads(Path(args.train_rates_json).read_text(encoding="utf-8"))
+
+    raw_probs, cal_probs, y_trues, err_preds, err_trues = [], [], [], [], []
+    has_all_ye = True
 
     for cdir in cycle_dirs:
         x = np.load(cdir / "X.npy").astype(np.float32)
         if x.ndim == 5:
             x = x[0]
         yb = np.load(cdir / "Yb_true.npy").astype(np.float32)
+        ye_path = cdir / "Ye_true.npy"
+        if ye_path.is_file():
+            err_trues.append(np.load(ye_path).astype(np.float32))
+        else:
+            has_all_ye = False
         x[:, 1] = np.log1p(np.maximum(x[:, 1], 0.0))
         x = (x - mu) / sigma
         with torch.no_grad():
             xt = torch.from_numpy(x).unsqueeze(0).to(device)
-            pb = model(xt)["bust"].squeeze(0).cpu().numpy()
+            out = model(xt)
+            pb = out["bust"].squeeze(0).cpu().numpy()
+            if "error" in out:
+                err_preds.append(out["error"].squeeze(0).cpu().numpy())
+            elif "err" in out:
+                err_preds.append(out["err"].squeeze(0).cpu().numpy())
         raw_probs.append(pb)
         cal_probs.append(calibrator.calibrate(pb))
         y_trues.append(yb)
@@ -121,31 +134,86 @@ def main() -> int:
     cp = np.stack(cal_probs)
     yt = np.stack(y_trues)
 
-    # Climatology = empirical mean of evaluated slice (constant reference); Persistence = prior cycle Day 1
+    # Climatology = fixed train-split rate if supplied, else clearly labeled oracle fallback
     pers = np.zeros_like(cp)
     for i in range(len(cycle_dirs)):
         if i == 0:
-            for v in range(V):
-                pers[i, :, v] = float(yt[:, :, v].mean())
+            for v, vc in enumerate(VAR_CODES):
+                pers[i, :, v] = float(train_rates.get(vc, yt[:, :, v].mean()))
         else:
             pers[i] = np.broadcast_to(yt[i - 1, 0:1], pers[i].shape)
 
     print("\n--- Local Processed Cycles Benchmark ---")
-    print(f"{'Var':<6} {'Model':<22} {'Rate':>7} {'PR-AUC':>8} {'AUROC':>8} {'Brier':>8} {'BSS':>8}")
+    print(f"{'Var':<6} {'Model':<22} {'Rate':>7} {'PR-AUC':>8} {'AUROC':>8} {'Brier':>8} {'BSS':>8} {'Ref':<12}")
+    benchmark_rows = []
     for vi, vcode in enumerate(VAR_CODES):
-        clim = np.full_like(yt[:, :, vi], float(yt[:, :, vi].mean()))
+        tr_ref = float(train_rates[vcode]) if vcode in train_rates else None
+        clim = np.full_like(yt[:, :, vi], tr_ref if tr_ref is not None else float(yt[:, :, vi].mean()))
         for label, pred in [
             ("Climatology", clim),
             ("Persistence", pers[:, :, vi]),
             ("BustNet (Raw)", rp[:, :, vi]),
             ("BustNet (Calibrated)", cp[:, :, vi]),
         ]:
-            m = _score(yt[:, :, vi], pred)
-            bss_str = f"{m['bss']:>8.4f}" if np.isfinite(m["bss"]) else f"{'n/a':>8}"
+            m = _score(yt[:, :, vi], pred, train_rate=tr_ref)
+            benchmark_rows.append({"variable": vcode, "model": label, **m})
+            pr_s = f"{m['pr_auc']:>8.4f}" if m.get("pr_auc") is not None else f"{'n/a':>8}"
+            auc_s = f"{m['auroc']:>8.4f}" if m.get("auroc") is not None else f"{'n/a':>8}"
+            bss_s = f"{m['bss']:>8.4f}" if m.get("bss") is not None else f"{'n/a':>8}"
             print(
-                f"{vcode:<6} {label:<22} {m['base_rate']:>7.4f} {m['pr_auc']:>8.4f} "
-                f"{m['auroc']:>8.4f} {m['brier']:>8.4f} {bss_str}"
+                f"{vcode:<6} {label:<22} {m['base_rate']:>7.4f} {pr_s} "
+                f"{auc_s} {m['brier']:>8.4f} {bss_s} {m['reference_source']:<12}"
             )
+
+    reliability = compute_stratified_reliability(yt, cp, var_codes=VAR_CODES)
+    operational = {
+        vcode: compute_operational_metrics(yt[:, :, vi], cp[:, :, vi], thresholds=DEFAULT_OPERATIONAL_THRESHOLDS)
+        for vi, vcode in enumerate(VAR_CODES)
+    }
+    bootstrap_cis = {
+        vcode: {
+            "brier": block_bootstrap_ci(
+                yt[:, :, vi],
+                cp[:, :, vi],
+                lambda a, b, _r=(float(train_rates[vcode]) if vcode in train_rates else None): score_classification(a, b, _r)["brier"],
+                n_resamples=args.bootstrap_resamples,
+            ),
+            "pr_auc": block_bootstrap_ci(
+                yt[:, :, vi],
+                cp[:, :, vi],
+                lambda a, b, _r=(float(train_rates[vcode]) if vcode in train_rates else None): score_classification(a, b, _r)["pr_auc"],
+                n_resamples=args.bootstrap_resamples,
+            ),
+        }
+        for vi, vcode in enumerate(VAR_CODES)
+    }
+
+    regression = {}
+    threshold_sensitivity = {}
+    if has_all_ye and len(err_preds) == len(err_trues):
+        ep = np.stack(err_preds)
+        et = np.stack(err_trues)
+        tschema = load_target_schema()
+        thr_map = {tg["code"]: tg["sensitivity_thresholds"] for tg in tschema["targets"]}
+        for vi, vcode in enumerate(VAR_CODES):
+            regression[vcode] = score_regression(et[:, :, vi], ep[:, :, vi], bust_mask=yt[:, :, vi])
+            threshold_sensitivity[vcode] = evaluate_threshold_sensitivity(
+                np.abs(et[:, :, vi]), cp[:, :, vi], thr_map[vcode]
+            )
+
+    if args.out_json:
+        out_payload = {
+            "cycles": len(cycle_dirs),
+            "independent_unit": "cycle",
+            "benchmark_table": benchmark_rows,
+            "reliability_stratified": reliability,
+            "operational_metrics": operational,
+            "block_bootstrap_95ci": bootstrap_cis,
+            "regression_metrics": regression,
+            "threshold_sensitivity": threshold_sensitivity,
+        }
+        Path(args.out_json).write_text(json.dumps(out_payload, indent=2), encoding="utf-8")
+        print(f"\nSaved Phase 4 evaluation report: {args.out_json}")
 
     report_p = Path(args.report_json)
     if report_p.is_file():
