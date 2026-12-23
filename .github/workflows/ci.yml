@@ -1,0 +1,67 @@
+name: AETHER-BUST CI
+
+on:
+  push:
+    branches: [master, "remediation/**"]
+  pull_request:
+    branches: [master]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies (pinned numpy 1.26.4)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio httpx
+      - name: Syntax check key scripts
+        working-directory: .
+        run: |
+          python -m py_compile scripts/marimo_real_training.py scripts/evaluate_model.py scripts/train_bustnet.py scripts/verify_model_artifacts.py
+      - name: Run remediation verification tests
+        run: |
+          pytest tests/test_data_integrity.py \
+                 tests/test_split_and_cache.py \
+                 tests/test_schemas.py \
+                 tests/test_evaluation.py \
+                 tests/test_artifacts_manifest.py \
+                 tests/test_inference_provenance.py \
+                 tests/test_xai_guards.py \
+                 tests/test_chat_tools.py -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test -- --run
+      - run: npm run build
+
+  compose-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate dev and prod Docker Compose syntax
+        env:
+          MONGO_ROOT_USER: ci_user
+          MONGO_ROOT_PASSWORD: ci_password_placeholder
+        run: |
+          touch .env
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
