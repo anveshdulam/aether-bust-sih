@@ -1,19 +1,33 @@
+"""Explicit separation of bust probability vs no-bust score (Phase 8)."""
+
+from __future__ import annotations
+
 import numpy as np
-from app.constants import W_CONF, VAR_CODES
+
+from app.constants import VAR_CODES, W_CONF
+
+
+def weighted_bust_probability(bust_prob: np.ndarray) -> np.ndarray:
+    """Weighted aggregate bust probability `sum_v w_v * p_v` in `[0, 1]`.
+
+    Input shape: `[T, V, H, W]` (`V=4` ordered as `VAR_CODES`).
+    Output shape: `[T, H, W]`. Higher values = HIGHER bust risk.
+    """
+    arr = np.clip(np.asarray(bust_prob, dtype=np.float32), 0.0, 1.0)
+    w = np.array([W_CONF[v] for v in VAR_CODES], dtype=np.float32).reshape(1, len(VAR_CODES), 1, 1)
+    return np.clip(np.sum(w * arr, axis=1), 0.0, 1.0).astype(np.float32)
+
+
+def no_bust_score(bust_prob: np.ndarray) -> np.ndarray:
+    """Weighted no-bust score `1 - sum_v w_v * p_v` in `[0, 1]`.
+
+    NOTE: This is the complement of aggregate bust probability — NOT model
+    epistemic uncertainty and NOT a bust probability. Never pass this into a
+    function expecting `p_bust`.
+    """
+    return np.clip(1.0 - weighted_bust_probability(bust_prob), 0.0, 1.0).astype(np.float32)
+
 
 def confidence_index(bust_prob: np.ndarray) -> np.ndarray:
-    """
-    Computes confidence index: C(t,i,j) = 100 * (1 - sum_v w_v * p_v(t,i,j)) clamped [0,100].
-    bust_prob shape: [10, 4, 128, 128]
-    Returns: [10, 128, 128]
-    """
-    w = np.array([W_CONF[v] for v in VAR_CODES], dtype=np.float32)
-    # bust_prob is (10, 4, 128, 128) -> w is (4,)
-    # w.reshape(1, 4, 1, 1) to broadcast
-    w = w.reshape(1, 4, 1, 1)
-    
-    # sum over variables (axis 1)
-    weighted_prob = np.sum(w * bust_prob, axis=1)
-    
-    conf = 1.0 - weighted_prob
-    return np.clip(conf, 0.0, 1.0).astype(np.float32)
+    """Backward-compatible alias for `no_bust_score(bust_prob)` in `[0, 1]`."""
+    return no_bust_score(bust_prob)

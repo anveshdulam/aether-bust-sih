@@ -160,20 +160,25 @@ class RunService:
 
     # -- inference + cache -------------------------------------------------
 
+    def _cache_key(self, run_id: str) -> tuple:
+        return (run_id, self.runner.weights_sha256, self.runner.calibration_sha256)
+
     def get_result(self, run_id: str) -> InferenceResult:
-        """Cached inference outputs for `run_id`. Computes on first request."""
-        cached = self._results.get(run_id)
+        """Cached inference outputs for `run_id`, keyed by model & calibration hashes."""
+        key = self._cache_key(run_id)
+        cached = self._results.get(key)
         if cached is not None:
             return cached
 
         # Serialize inference: BustNet is single-threaded by contract and two
         # concurrent runs would just contend for the same core.
         with self._infer_lock:
-            cached = self._results.get(run_id)
+            key = self._cache_key(run_id)
+            cached = self._results.get(key)
             if cached is not None:
                 return cached
             result = self.runner.run(run_id)
-            self._results.put(run_id, result)
+            self._results.put(key, result)
             return result
 
     def cache_size(self) -> int:
@@ -185,16 +190,47 @@ class RunService:
             return []
         return sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "X.npy").exists())
 
+    def _read_run_manifest(self, run_id: str) -> dict | None:
+        import json
+
+        mf = self.runner.run_dir(run_id) / "run_manifest.json"
+        if not mf.is_file():
+            return None
+        try:
+            return json.loads(mf.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def _parse_iso_utc(self, value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+
     def default_run_id(self) -> str:
-        """An existing run id, or a freshly materialized deterministic one."""
-        existing = [rid for rid in self.known_run_ids() if "real" in rid]
+        """Select newest complete verified NOAA_GFS run by init_time; never fake GFS."""
+        gfs_candidates: list[tuple[datetime, str]] = []
+        for rid in self.known_run_ids():
+            mf = self._read_run_manifest(rid)
+            if not mf:
+                continue
+            if mf.get("source") == "NOAA_GFS" and mf.get("data_status") == "COMPLETE":
+                dt = self._parse_iso_utc(mf.get("init_time"))
+                if dt is not None:
+                    gfs_candidates.append((dt, rid))
+        if gfs_candidates:
+            gfs_candidates.sort(key=lambda item: item[0], reverse=True)
+            return gfs_candidates[0][1]
+
+        existing = self.known_run_ids()
         if existing:
-            return existing[0]
-        # Switching from 'synthetic/0' to 'real/operational'
-        # This will trigger the backend to label this as a GFS source model.
-        run_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "aether-bust/real/operational"))
-        # We append '_real' to bypass the old synthetic folder if it exists
-        run_id = f"{run_id}_real" 
+            return existing[-1]
+
+        # Honest explicit synthetic demo fallback (never named '_real' or labeled GFS)
+        run_id = "synthetic_demo_001"
         self.runner.ensure_inputs(run_id)
         return run_id
 
@@ -447,10 +483,18 @@ class RunService:
         else:
             mean_conf = 0.0  # Avoid blocking inference on list endpoint
             
+        mf = self._read_run_manifest(run_id)
+        manifest_verified = bool(mf and mf.get("source") == "NOAA_GFS" and mf.get("data_status") == "COMPLETE")
+        source_model = "GFS" if manifest_verified else "SYNTHETIC"
+        parsed_init = self._parse_iso_utc(mf.get("init_time")) if mf else None
+        init_dt = parsed_init if parsed_init is not None else deterministic_init_time(run_id)
+
         return {
             "run_id": run_id,
-            "init_time": deterministic_init_time(run_id),
-            "source_model": "GFS" if ("real" in run_id or run_id.startswith("gfs_")) else "SYNTHETIC",
+            "init_time": init_dt,
+            "source_model": source_model,
+            "data_manifest_verified": manifest_verified,
+            "prediction_source": self.runner.prediction_source,
             "n_lead_times": int(T),
             "grid": {
                 "lat_min": float(lat_vector()[0]),
@@ -478,6 +522,9 @@ class RunService:
         doc = self.run_document(run_id)
         if self.db is not None:
             insert = dict(doc)
+            # Keep strict MongoDB forecast_runs $jsonSchema (additionalProperties: false) intact
+            insert.pop("data_manifest_verified", None)
+            insert.pop("prediction_source", None)
             created_at = insert.pop("created_at")
             await self.db["forecast_runs"].update_one(
                 {"run_id": run_id},

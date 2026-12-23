@@ -1,55 +1,55 @@
+"""Statistical residual baseline detector aligned to canonical VAR_CODES and TAU (Phase 8).
+
+IMPORTANT: `detect_busts()` operates ONLY on verified physical absolute residuals
+`abs(forecast - verification)` in canonical target order `(t2m, tp, z500, ws850)`
+and canonical physical units `(K, mm/24h, gpm, m/s)`. Never pass raw normalized
+model input tensors into this detector.
+"""
+
+from __future__ import annotations
+
 import numpy as np
-from app.constants import T, C, H, W, V
+
+from app.constants import H, TAU, V, VAR_CODES, W
+
+_VAR_LABELS = {
+    "t2m": "2m Temperature (K)",
+    "tp": "24h Precipitation (mm)",
+    "z500": "500hPa Geopotential Height (gpm)",
+    "ws850": "850hPa Wind Speed (m/s)",
+}
+
 
 class BaselineDetector:
-    """
-    Statistical baseline (non-ML) detection engine.
-    Calculates residuals (forecast - observation) and flags busts based on dynamic thresholds.
-    """
+    """Physical threshold bust detector over verified forecast-vs-reference residuals."""
 
-    def __init__(self, thresholds_path: str = None):
-        # In a real system, these thresholds would be loaded from a config or NetCDF climatology file.
-        # For the demo, we generate dynamic synthetic thresholds per cell and variable.
-        self.thresholds = self._load_or_generate_thresholds(thresholds_path)
-
-    def _load_or_generate_thresholds(self, path):
-        # We need thresholds for each variable (V) at each grid cell (H, W).
-        # We simulate a "3.2 sigma" threshold approach.
-        # Shape: (V, H, W)
-        # 0: Temperature, 1: Precipitation, 2: Wind, 3: Humidity (Example mapped to V=4 output variables)
-        base_thresholds = np.ones((V, H, W), dtype=np.float32)
-        base_thresholds[0, :, :] = 5.0  # e.g., 5 degrees error
-        base_thresholds[1, :, :] = 20.0 # e.g., 20mm rainfall error
-        base_thresholds[2, :, :] = 10.0 # e.g., 10m/s wind error
-        base_thresholds[3, :, :] = 15.0 # e.g., 15% humidity error
-        return base_thresholds
+    def __init__(self, thresholds: dict[str, float] | None = None):
+        cfg = thresholds or {k: float(TAU[k]) for k in VAR_CODES}
+        base = np.empty((V, H, W), dtype=np.float32)
+        for vi, code in enumerate(VAR_CODES):
+            base[vi, :, :] = np.float32(cfg[code])
+        self.thresholds = base
+        self.threshold_map = {code: float(cfg[code]) for code in VAR_CODES}
 
     def calculate_residuals(self, forecast: np.ndarray, observation: np.ndarray) -> np.ndarray:
-        """
-        Calculate the absolute residual between forecast and observation.
-        forecast shape: (T, V, H, W)
-        observation shape: (T, V, H, W)
-        Returns shape: (T, V, H, W)
-        """
-        # Ensure dimensions match
+        """Compute physical absolute residual `abs(forecast - observation)` over `[T, V, H, W]`."""
         if forecast.shape != observation.shape:
             raise ValueError(f"Shape mismatch: {forecast.shape} vs {observation.shape}")
-        return np.abs(forecast - observation)
+        if forecast.shape[-3] != V:
+            raise ValueError(f"Expected V={V} canonical target channels {VAR_CODES}, got {forecast.shape[-3]}")
+        return np.abs(np.asarray(forecast, dtype=np.float32) - np.asarray(observation, dtype=np.float32))
 
     def detect_busts(self, residuals: np.ndarray) -> np.ndarray:
-        """
-        Flag cells where the residual exceeds the dynamic threshold.
-        Returns a boolean array of shape (T, V, H, W) or (T, H, W) if fused across variables.
-        Here we return the boolean flag per variable.
-        """
-        # Broadcast thresholds across time dimension
-        thresholds_t = np.broadcast_to(self.thresholds, residuals.shape)
-        return residuals > thresholds_t
+        """Flag cells where verified physical absolute residuals exceed canonical TAU thresholds."""
+        arr = np.asarray(residuals, dtype=np.float32)
+        if arr.ndim != 4 or arr.shape[1] != V:
+            raise ValueError(f"Expected [T, {V}, H, W] physical absolute residuals, got {arr.shape}")
+        if not np.isfinite(arr).all():
+            raise ValueError("Residuals contain non-finite values; cannot run baseline detector.")
+        thresholds_t = np.broadcast_to(self.thresholds, arr.shape)
+        return arr > thresholds_t
 
     def get_reason(self, v_idx: int, residual_val: float, threshold_val: float) -> str:
-        """
-        Generate a plain-language reason string for a baseline bust.
-        """
-        var_names = ["Temperature", "Precipitation", "Wind", "Humidity"]
-        var_name = var_names[v_idx] if v_idx < len(var_names) else f"Variable {v_idx}"
-        return f"{var_name} residual ({residual_val:.1f}) exceeded historical dynamic threshold ({threshold_val:.1f})"
+        code = VAR_CODES[v_idx] if 0 <= v_idx < len(VAR_CODES) else f"var_{v_idx}"
+        label = _VAR_LABELS.get(code, code)
+        return f"{label} residual ({residual_val:.2f}) exceeded canonical threshold ({threshold_val:.2f})"

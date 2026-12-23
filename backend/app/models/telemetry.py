@@ -27,3 +27,9 @@ class HealthResponse(BaseModel):
     mongo: Literal["up", "down"]
     model_loaded: bool
     uptime_s: float
+    model_lifecycle: str | None = None
+    checkpoint_sha256: str | None = None
+    calibration_loaded: bool = False
+    prediction_source: str | None = None
+    device: str | None = None
+    load_error: str | None = None

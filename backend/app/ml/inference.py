@@ -1,5 +1,7 @@
 import os
 import json
+from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
@@ -10,10 +12,19 @@ from app.constants import SEED, T, C, H, W, V, VAR_CODES, W_CONF
 from app.ml.architecture import BustNet
 from app.ml.artifacts_manifest import ArtifactIntegrityError, compute_sha256, resolve_artifact_path, verify_sha256
 from app.ml.calibration import PlattCalibrator
-from app.ml.confidence import confidence_index
+from app.ml.confidence import no_bust_score, weighted_bust_probability
 from app.ml.masking import extract_blobs
 from app.ml.baseline import BaselineDetector
 from app.ml.fusion import FusionEngine, Severity
+
+
+class ModelLifecycle(str, Enum):
+    NOT_INITIALIZED = "NOT_INITIALIZED"
+    LOADING = "LOADING"
+    TRAINED_READY = "TRAINED_READY"
+    BASELINE_MODE = "BASELINE_MODE"
+    DEMO_MODE = "DEMO_MODE"
+    LOAD_FAILED = "LOAD_FAILED"
 
 
 # Determinism block, executed at import (TRD 2.6).
@@ -64,10 +75,15 @@ class InferenceRunner:
         self.weights_path = None
         self.weights_sha256 = None
         self.calibration_path = None
+        self.calibration_sha256 = None
         self.onnx_path = None
         self.ort_session = None
         self.calibrator = PlattCalibrator()
         self.fallback_mode = False
+        self.checkpoint_verified = False
+        self.lifecycle = ModelLifecycle.NOT_INITIALIZED
+        self.load_timestamp = None
+        self.load_error = None
 
         self.artifacts_root = (
             Path(artifacts_root)
@@ -77,20 +93,48 @@ class InferenceRunner:
 
     @property
     def is_loaded(self) -> bool:
-        return self.model is not None or self.fallback_mode
+        """True ONLY when a verified trained BustNet checkpoint is loaded."""
+        return (
+            self.lifecycle == ModelLifecycle.TRAINED_READY
+            and self.checkpoint_verified
+            and self.model is not None
+        )
+
+    @property
+    def prediction_source(self) -> str:
+        return "TRAINED_BUSTNET" if self.is_loaded else "MODEL_UNAVAILABLE"
+
+    def status_dict(self) -> dict:
+        return {
+            "lifecycle": self.lifecycle.value,
+            "model_loaded": self.is_loaded,
+            "checkpoint_verified": bool(self.checkpoint_verified),
+            "prediction_source": self.prediction_source,
+            "weights_path": self.weights_path,
+            "weights_sha256": self.weights_sha256,
+            "calibration_loaded": bool(self.calibrator.is_active),
+            "calibration_path": self.calibration_path,
+            "calibration_sha256": self.calibration_sha256,
+            "device": str(self.device),
+            "load_timestamp": self.load_timestamp,
+            "load_error": self.load_error,
+        }
 
     def load(self, weights_path=None):
         """
-        Build BustNet and load the trained checkpoint.
+        Build BustNet and load the trained checkpoint safely.
 
-        If weights_path is not explicitly supplied, the path is
-        read from MODEL_WEIGHTS_PATH in the project's .env file.
+        Never leaves an untrained random model marked as loaded or ready.
         """
 
-        torch.manual_seed(SEED)
+        self.lifecycle = ModelLifecycle.LOADING
+        self.checkpoint_verified = False
+        self.load_error = None
+        self.fallback_mode = False
+        self.weights_sha256 = None
+        self.calibration_sha256 = None
 
-        # Create the exact same BustNet architecture used during training.
-        self.model = BustNet()
+        torch.manual_seed(SEED)
 
         # ---------------------------------------------------------
         # 1. Get checkpoint path
@@ -99,8 +143,10 @@ class InferenceRunner:
             weights_path = get_settings().MODEL_WEIGHTS_PATH
 
         if not weights_path:
-            print("WARNING: MODEL_WEIGHTS_PATH is not configured. Falling back to statistical baseline.")
+            print("WARNING: MODEL_WEIGHTS_PATH is not configured. Model unavailable (BASELINE_MODE).")
+            self.model = None
             self.fallback_mode = True
+            self.lifecycle = ModelLifecycle.BASELINE_MODE
             return
 
         weights_path = Path(weights_path)
@@ -114,56 +160,63 @@ class InferenceRunner:
         # 3. Verify checkpoint exists and optional SHA-256 matches
         # ---------------------------------------------------------
         if not weights_path.exists():
-            print(f"WARNING: BustNet checkpoint not found: {weights_path}. Falling back to statistical baseline.")
+            print(f"WARNING: BustNet checkpoint not found: {weights_path}. Model unavailable (BASELINE_MODE).")
+            self.model = None
             self.fallback_mode = True
+            self.lifecycle = ModelLifecycle.BASELINE_MODE
+            self.load_error = f"Checkpoint not found: {weights_path}"
             return
 
-        expected_sha = get_settings().MODEL_EXPECTED_SHA256.strip()
-        if expected_sha:
-            self.weights_sha256 = verify_sha256(weights_path, expected_sha)
-        else:
-            self.weights_sha256 = compute_sha256(weights_path)
+        try:
+            expected_sha = get_settings().MODEL_EXPECTED_SHA256.strip()
+            if expected_sha:
+                self.weights_sha256 = verify_sha256(weights_path, expected_sha)
+            else:
+                self.weights_sha256 = compute_sha256(weights_path)
 
-        # ---------------------------------------------------------
-        # 4. Safe weights-only strict loading
-        # ---------------------------------------------------------
-        state = torch.load(
-            weights_path,
-            map_location=self.device,
-            weights_only=True,
-        )
-
-        self.model.load_state_dict(state, strict=True)
-
-        self.weights_path = str(weights_path)
-
-        # ---------------------------------------------------------
-        # 5. Move model to GPU/CPU
-        # ---------------------------------------------------------
-        self.model.to(self.device)
-
-        # ---------------------------------------------------------
-        # 6. Evaluation mode
-        # ---------------------------------------------------------
-        self.model.eval()
+            # ---------------------------------------------------------
+            # 4. Safe weights-only strict loading
+            # ---------------------------------------------------------
+            model = BustNet()
+            state = torch.load(
+                weights_path,
+                map_location=self.device,
+                weights_only=True,
+            )
+            model.load_state_dict(state, strict=True)
+            model.to(self.device)
+            model.eval()
+            self.model = model
+            self.weights_path = str(weights_path)
+            self.checkpoint_verified = True
+            self.lifecycle = ModelLifecycle.TRAINED_READY
+            self.load_timestamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        except Exception as exc:
+            print(f"ERROR: Failed to load BustNet checkpoint {weights_path}: {exc}")
+            self.model = None
+            self.checkpoint_verified = False
+            self.fallback_mode = True
+            self.lifecycle = ModelLifecycle.LOAD_FAILED
+            self.load_error = str(exc)
+            return
 
         # Load optional Platt calibration alongside real weights when configured or co-located.
         cal_setting = get_settings().CALIBRATION_PATH.strip()
         if cal_setting.lower() == "none":
             self.calibrator = PlattCalibrator()
         elif cal_setting:
-            cal_path = Path(cal_setting)
-            if not cal_path.is_absolute():
-                cal_path = _BACKEND_ROOT.parent / cal_path
+            cal_path = resolve_artifact_path(cal_setting, _BACKEND_ROOT)
             self.calibrator = PlattCalibrator.from_file(cal_path)
             if self.calibrator.is_active:
                 self.calibration_path = str(cal_path)
+                self.calibration_sha256 = compute_sha256(cal_path)
         else:
             sibling_cal = weights_path.parent / "calibration.json"
             if sibling_cal.is_file():
                 self.calibrator = PlattCalibrator.from_file(sibling_cal)
                 if self.calibrator.is_active:
                     self.calibration_path = str(sibling_cal)
+                    self.calibration_sha256 = compute_sha256(sibling_cal)
 
         # Load sibling ONNX Runtime graph on CPU when available for faster forward passes;
         # PyTorch self.model stays resident for Captum XAI gradients (Integrated Gradients / Grad-CAM).
@@ -201,8 +254,11 @@ class InferenceRunner:
 
     def warmup(self):
 
-        if self.model is None:
+        if self.lifecycle == ModelLifecycle.NOT_INITIALIZED:
             self.load()
+
+        if not self.is_loaded:
+            return
 
         if self.ort_session is not None:
             self.ort_session.run(None, {"x": np.zeros((1, T, C, H, W), dtype=np.float32)})
@@ -334,29 +390,55 @@ class InferenceRunner:
 
         return d
 
+    def _cache_signature(self, x_path: Path) -> dict:
+        return {
+            "input_sha256": compute_sha256(x_path),
+            "model_sha256": self.weights_sha256,
+            "calibration_sha256": self.calibration_sha256,
+            "preprocessing_version": "v3.0",
+            "feature_schema_version": "c10_v1",
+            "lifecycle": self.lifecycle.value,
+            "prediction_source": self.prediction_source,
+        }
+
     def run(
         self,
         run_id: str,
     ) -> InferenceResult:
         """
-        Load X for run_id, infer, persist the output grids,
-        and return the result.
+        Load X for run_id, infer, persist the output grids + hash-keyed metadata,
+        and return the result. Automatically invalidates cache on any hash drift.
         """
 
+        if self.lifecycle == ModelLifecycle.NOT_INITIALIZED:
+            self.load()
+
         d = self.ensure_inputs(run_id)
+        x_path = d / "X.npy"
+        meta_path = d / "inference_meta.json"
+        expected_sig = self._cache_signature(x_path)
 
-        if (d / "bust.npy").exists() and (d / "error.npy").exists() and (d / "confidence.npy").exists():
-            return InferenceResult(
-                np.load(d / "bust.npy"),
-                np.load(d / "error.npy"),
-                np.load(d / "confidence.npy"),
-                [],
-                None
-            )
+        if (
+            meta_path.exists()
+            and (d / "bust.npy").exists()
+            and (d / "error.npy").exists()
+            and (d / "confidence.npy").exists()
+        ):
+            try:
+                saved_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                keys_match = all(saved_meta.get(k) == expected_sig[k] for k in expected_sig)
+                if keys_match:
+                    return InferenceResult(
+                        np.load(d / "bust.npy"),
+                        np.load(d / "error.npy"),
+                        np.load(d / "confidence.npy"),
+                        [],
+                        None,
+                    )
+            except Exception:
+                pass
 
-        X = np.load(
-            d / "X.npy"
-        ).astype(np.float32)
+        X = np.load(x_path).astype(np.float32)
 
         X = self.normalize(
             X,
@@ -365,20 +447,12 @@ class InferenceRunner:
 
         result = self.run_tensor(X)
 
-        np.save(
-            d / "bust.npy",
-            result.bust,
-        )
-
-        np.save(
-            d / "error.npy",
-            result.error,
-        )
-
-        np.save(
-            d / "confidence.npy",
-            result.confidence,
-        )
+        np.save(d / "bust.npy", result.bust)
+        np.save(d / "error.npy", result.error)
+        np.save(d / "confidence.npy", result.confidence)
+        saved = dict(expected_sig)
+        saved["inference_timestamp"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        meta_path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
 
         return result
 
@@ -387,53 +461,49 @@ class InferenceRunner:
         X_npy: np.ndarray,
     ) -> InferenceResult:
 
-        if not self.is_loaded:
+        if self.lifecycle == ModelLifecycle.NOT_INITIALIZED:
             self.load()
 
-        # --- 1. Deep Learning Layer (BustNet) ---
-        if self.fallback_mode or self.model is None:
-            # Fallback: ML probabilities are zeroed out (rely entirely on baseline fusion)
+        # --- 1. Unavailable / Baseline Mode (no random weights, no inverted score bug) ---
+        if not self.is_loaded:
             Yb = np.zeros((T, V, H, W), dtype=np.float32)
             Ye = np.zeros((T, V, H, W), dtype=np.float32)
-        elif self.ort_session is not None:
+            no_bust = np.zeros((T, H, W), dtype=np.float32)
+            severity_map = np.zeros((T, H, W), dtype=np.int8)
+            return InferenceResult(Yb, Ye, no_bust, [], severity=severity_map)
+
+        # --- 2. Verified Trained BustNet Inference ---
+        if self.ort_session is not None:
             ort_bust, ort_err = self.ort_session.run(None, {"x": np.asarray(X_npy, dtype=np.float32)})
             Yb = np.asarray(ort_bust[0], dtype=np.float32)
             Ye = np.asarray(ort_err[0], dtype=np.float32)
-            if self.calibrator.is_active:
-                Yb = self.calibrator.calibrate(Yb)
         else:
             with torch.no_grad():
                 X_t = torch.as_tensor(
                     np.asarray(X_npy, dtype=np.float32),
                     device=self.device,
                 )
-                
                 out = self.model(X_t)
                 Yb = out["bust"].cpu().numpy()[0]
                 Ye = out["error"].cpu().numpy()[0]
-                if self.calibrator.is_active:
-                    Yb = self.calibrator.calibrate(Yb)
 
-        conf_ml = confidence_index(Yb)  # [10, 128, 128] in [0.0, 1.0]
+        if self.calibrator.is_active:
+            Yb = self.calibrator.calibrate(Yb)
 
-        # Derive severity deterministically from calibrated BustNet outputs when loaded;
-        # fall back to raw physical anomaly threshold check only when no model weights exist.
-        if self.fallback_mode or self.model is None:
-            forecast_v = np.asarray(X_npy[0, :, :V], dtype=np.float32)
-            baseline_flags_4d = self.baseline.detect_busts(np.abs(forecast_v))
-            fused_conf, severity_map = self.fusion.fuse(baseline_flags_4d, conf_ml)
-        else:
-            fused_conf = conf_ml
-            p_max = np.max(Yb, axis=1)
-            severity_map = np.zeros_like(p_max, dtype=np.int8)
-            severity_map = np.where(p_max > 0.25, np.int8(1), severity_map)
-            severity_map = np.where(p_max > 0.50, np.int8(2), severity_map)
-            severity_map = np.where(p_max > 0.70, np.int8(3), severity_map)
+        # Explicitly distinguish p_bust_agg from no_bust_score (complement)
+        p_bust_agg = weighted_bust_probability(Yb)  # [10, 128, 128]
+        no_bust = no_bust_score(Yb)                 # [10, 128, 128] (legacy `confidence` slot)
+        _ = p_bust_agg
+
+        p_max = np.max(Yb, axis=1)
+        severity_map = np.zeros_like(p_max, dtype=np.int8)
+        severity_map = np.where(p_max > 0.25, np.int8(1), severity_map)
+        severity_map = np.where(p_max > 0.50, np.int8(2), severity_map)
+        severity_map = np.where(p_max > 0.70, np.int8(3), severity_map)
 
         blobs = []
         for t in range(T):
-            # Extract blobs where severity is High or Critical (>= 2)
-            fused_layer = (severity_map[t] >= 2).astype(np.float32) * fused_conf[t]
+            fused_layer = (severity_map[t] >= 2).astype(np.float32) * p_bust_agg[t]
             for b in extract_blobs(fused_layer):
                 b.lead_time = t + 1
                 blobs.append(b)
@@ -441,7 +511,7 @@ class InferenceRunner:
         return InferenceResult(
             Yb,
             Ye,
-            fused_conf,
+            no_bust,
             blobs,
             severity=severity_map,
         )
