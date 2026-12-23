@@ -511,6 +511,7 @@ def _(
     VAR_CODES,
     W,
     datetime,
+    fsspec,
     json,
     np,
     os,
@@ -518,6 +519,7 @@ def _(
     tarfile,
     threading,
     xr,
+    zarr,
     zipfile,
 ):
     # Real GFS + GEFS + ERA5 .idx Streaming Downloader & Physics Tensor Builder
