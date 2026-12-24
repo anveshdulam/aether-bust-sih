@@ -149,6 +149,22 @@ def _(Path, mo, os):
         value="3e-4",
         label="Peak Learning Rate",
     )
+    alpha_cap_ui = mo.ui.dropdown(
+        options={
+            "0.96 (V3 parity)": "0.96",
+            "0.992 (rare-class balanced z500)": "0.992",
+        },
+        value="0.96 (V3 parity)",
+        label="Focal Alpha Cap (Ablation)",
+    )
+    z500_weight_ui = mo.ui.dropdown(
+        options={
+            "0.25 (V3 parity)": "0.25",
+            "0.45 (z500 loss boost)": "0.45",
+        },
+        value="0.25 (V3 parity)",
+        label="z500 Loss Weight (Ablation)",
+    )
     work_dir_ui = mo.ui.text(
         value=str(Path("./aether_phase1_workspace").resolve()),
         label="Workspace Storage Directory",
@@ -162,12 +178,14 @@ def _(Path, mo, os):
     mo.vstack(
         [
             mo.hstack([corpus_mode_ui, epochs_ui, batch_size_ui, lr_ui], widths="equal"),
+            mo.hstack([alpha_cap_ui, z500_weight_ui], widths="equal"),
             cds_key_ui,
             work_dir_ui,
             mo.hstack([btn_stage_data, btn_train, btn_eval], justify="start", gap=1.0),
         ]
     )
     return (
+        alpha_cap_ui,
         batch_size_ui,
         btn_eval,
         btn_stage_data,
@@ -177,6 +195,7 @@ def _(Path, mo, os):
         epochs_ui,
         lr_ui,
         work_dir_ui,
+        z500_weight_ui,
     )
 
 
@@ -351,7 +370,7 @@ def _(F, nn, np, torch):
             return {"bust": torch.stack(yb_out, dim=1), "error": torch.stack(ye_out, dim=1)}
 
     class MultiTaskBustLoss(nn.Module):
-        def __init__(self, alpha=0.75, gamma=2.0, lam_hit=1.0, lam_all=0.1, beta_cls=1.0, beta_reg=0.5):
+        def __init__(self, alpha=0.75, gamma=2.0, lam_hit=1.0, lam_all=0.1, beta_cls=1.0, beta_reg=0.5, var_weights=None):
             super().__init__()
             if isinstance(alpha, (list, tuple)):
                 self.register_buffer("alpha_vec", torch.tensor(alpha, dtype=torch.float32))
@@ -362,7 +381,10 @@ def _(F, nn, np, torch):
             self.lam_all = lam_all
             self.beta_cls = beta_cls
             self.beta_reg = beta_reg
-            self.w_v = torch.tensor([W_CONF[v] for v in VAR_CODES], dtype=torch.float32)
+            if var_weights is not None:
+                self.w_v = torch.tensor(var_weights, dtype=torch.float32)
+            else:
+                self.w_v = torch.tensor([W_CONF[v] for v in VAR_CODES], dtype=torch.float32)
             self.tau = torch.tensor([TAU[v] for v in VAR_CODES], dtype=torch.float32)
 
         def forward(self, yb_pred, ye_pred, yb_true, ye_true):
@@ -1253,6 +1275,10 @@ def _(
                 cds_key_ui.value,
                 progress_cb=_cb,
             )
+            staging_summary["corpus_mode"] = corpus_mode_ui.value
+            import json as _jm
+            _mf_out = Path(work_dir_ui.value) / "processed_corpus" / "manifest.json"
+            _mf_out.write_text(_jm.dumps(staging_summary, indent=2), encoding="utf-8")
         _counts = {k: len(v) for k, v in staging_summary["splits"].items()}
         _out = mo.md(
             f"""
@@ -1294,10 +1320,13 @@ def _(
     Path,
     SEED,
     VAR_CODES,
+    W_CONF,
+    alpha_cap_ui,
     average_precision_score,
     batch_size_ui,
     brier_score_loss,
     btn_train,
+    corpus_mode_ui,
     epochs_ui,
     json,
     lr_ui,
@@ -1307,6 +1336,7 @@ def _(
     time,
     torch,
     work_dir_ui,
+    z500_weight_ui,
 ):
     train_report = None
     if btn_train.value:
@@ -1358,12 +1388,17 @@ def _(
 
             # Strictly train-only class weights (test/val/calibration labels never used).
             _train_rates = staging_summary["split_base_rates"]["train"]
+            _alpha_cap = float(alpha_cap_ui.value)
+            _z500_w = float(z500_weight_ui.value)
             _alpha_vec = [
-                float(np.clip(1.0 - float(_train_rates[_v]), 0.72, 0.96))
+                float(np.clip(1.0 - float(_train_rates[_v]), 0.72, _alpha_cap))
                 for _v in VAR_CODES
             ]
+            _raw_w = [(_z500_w if _v == "z500" else float(W_CONF[_v])) for _v in VAR_CODES]
+            _w_sum = sum(_raw_w)
+            _var_weights = [float(x / _w_sum) for x in _raw_w]
             _model = BustNet().to(_device)
-            _criterion = MultiTaskBustLoss(alpha=_alpha_vec)
+            _criterion = MultiTaskBustLoss(alpha=_alpha_vec, var_weights=_var_weights)
             _opt = torch.optim.AdamW(_model.parameters(), lr=_lr, weight_decay=1e-4)
             _sched = torch.optim.lr_scheduler.OneCycleLR(
                 _opt, max_lr=_lr, total_steps=max(1, _epochs * len(_train_loader)), pct_start=0.15
@@ -1466,12 +1501,15 @@ def _(
             _ckpt_sha256 = _hl.sha256(_best_ckpt.read_bytes()).hexdigest() if _best_ckpt.exists() else None
             _elapsed = time.perf_counter() - _t0
             train_report = {
-                "pipeline_version": "BustNet-V3-Real",
+                "pipeline_version": "BustNet-V3.1-Real",
                 "preprocessing_version": staging_summary.get("preprocessing_version", "v3.0"),
                 "feature_schema_version": staging_summary.get("feature_schema_version", "c10_v1"),
                 "target_schema_version": staging_summary.get("target_schema_version", "v4_gfs_era5_v1"),
                 "cycle_hour": 12,
-                "corpus_mode": staging_summary.get("mode", "unknown"),
+                "corpus_mode": staging_summary.get("corpus_mode", corpus_mode_ui.value),
+                "alpha_cap": _alpha_cap,
+                "z500_loss_weight": _z500_w,
+                "var_weights": [round(x, 4) for x in _var_weights],
                 "split_counts": {k: len(v) for k, v in staging_summary["splits"].items()},
                 "train_base_rates": staging_summary["split_base_rates"]["train"],
                 "best_ckpt": str(_best_ckpt),
@@ -1626,13 +1664,13 @@ def _(
                     _res = scipy_minimize(
                         _platt_obj,
                         x0=np.array([1.0, 0.0]),
-                        bounds=[(0.05, 2.5), (-8.0, 2.0)],
+                        bounds=[(0.05, 6.0), (-12.0, 4.0)],
                         method="L-BFGS-B",
                     )
                     _res_w = scipy_minimize(
                         _platt_obj,
                         x0=np.array([1.0, 0.0]),
-                        bounds=[(0.05, 6.0), (-12.0, 4.0)],
+                        bounds=[(0.05, 10.0), (-16.0, 6.0)],
                         method="L-BFGS-B",
                     )
                     _a, _b = float(_res.x[0]), float(_res.x[1])
@@ -1641,7 +1679,7 @@ def _(
                         "optimizer_success": bool(_res.success),
                         "optimizer_message": str(_res.message),
                         "iterations": int(_res.nit),
-                        "a_hit_upper_bound": bool(_a >= 2.5 - 1e-4),
+                        "a_hit_upper_bound": bool(_a >= 6.0 - 1e-4),
                         "a_hit_lower_bound": bool(_a <= 0.05 + 1e-4),
                         "wide_bound_sensitivity": {
                             "a": round(float(_res_w.x[0]), 4),
@@ -1658,6 +1696,90 @@ def _(
                 _lg = np.log(_p_t / (1.0 - _p_t))
                 _tp_cal[:, :, _vi] = 1.0 / (1.0 + np.exp(-(_a * _lg + _b)))
 
+            # Calibrate validation split predictions for meta-blender & optimal threshold selection (never touches test!)
+            _vp_cal = np.empty_like(_vp)
+            for _vi, _vname in enumerate(VAR_CODES):
+                _a_c = float(_platt_params[_vname]["a"])
+                _b_c = float(_platt_params[_vname]["b"])
+                _pv_c = np.clip(_vp[:, :, _vi], 1e-6, 1.0 - 1e-6)
+                _lgv_c = np.log(_pv_c / (1.0 - _pv_c))
+                _vp_cal[:, :, _vi] = 1.0 / (1.0 + np.exp(-(_a_c * _lgv_c + _b_c)))
+
+            # 1b. Calibrated BustNet + GEFS Spread Meta-Blender (fit strictly on calibration split; graceful BustNet-only fallback)
+            _lead_norm = np.linspace(0.1, 1.0, T, dtype=np.float64).reshape(T, 1, 1)
+            _cal_has_gefs = [i for i, s in enumerate(_vspr) if s is not None]
+            _test_has_gefs = [i for i, s in enumerate(_tspr) if s is not None]
+            _blender_params = {}
+            _tp_hybrid = _tp_cal.copy()
+            for _vi, _vname in enumerate(VAR_CODES):
+                if not _cal_has_gefs:
+                    _blender_params[_vname] = {"enabled": False, "reason": "no_gefs_in_calibration"}
+                    continue
+                _lgs, _sps, _lds, _ys = [], [], [], []
+                for _ci in _cal_has_gefs:
+                    _g = np.asarray(_vspr[_ci][:, _vi], dtype=np.float64)
+                    _p = np.clip(_vp_cal[_ci, :, _vi].astype(np.float64), 1e-6, 1.0 - 1e-6)
+                    _lg_i = np.log(_p / (1.0 - _p))
+                    _ld_i = np.broadcast_to(_lead_norm, _p.shape)
+                    _y_i = (_vyb[_ci, :, _vi] > 0.5).astype(np.float64)
+                    _ok = np.isfinite(_g) & np.isfinite(_lg_i) & np.isfinite(_y_i)
+                    if _ok.any():
+                        _lgs.append(_lg_i[_ok].ravel())
+                        _sps.append(_g[_ok].ravel())
+                        _lds.append(_ld_i[_ok].ravel())
+                        _ys.append(_y_i[_ok].ravel())
+                if not _ys:
+                    _blender_params[_vname] = {"enabled": False, "reason": "no_finite_gefs"}
+                    continue
+                _x_lg, _x_sp, _x_ld, _y_bl = np.concatenate(_lgs), np.concatenate(_sps), np.concatenate(_lds), np.concatenate(_ys)
+                if np.std(_x_sp) < 1e-8 or _y_bl.sum() < 10 or (_y_bl.size - _y_bl.sum()) < 10:
+                    _blender_params[_vname] = {"enabled": False, "reason": "degenerate_spread_or_single_class"}
+                    continue
+                _rng_bl = np.random.default_rng(42 + _vi)
+                if _y_bl.size > 150_000:
+                    _sel = _rng_bl.choice(_y_bl.size, size=150_000, replace=False)
+                    _x_lg, _x_sp, _x_ld, _y_bl = _x_lg[_sel], _x_sp[_sel], _x_ld[_sel], _y_bl[_sel]
+                if _y_bl.sum() < 5 or (_y_bl.size - _y_bl.sum()) < 5:
+                    _blender_params[_vname] = {"enabled": False, "reason": "insufficient_positives"}
+                    continue
+                _sp_mu, _sp_sd = float(np.mean(_x_sp)), float(max(np.std(_x_sp), 1e-6))
+                _lr_bl = LogisticRegression(C=1.0, max_iter=300)
+                _lr_bl.fit(np.column_stack([_x_lg, (_x_sp - _sp_mu) / _sp_sd, _x_ld]), _y_bl)
+                _co = _lr_bl.coef_[0]
+                _blender_params[_vname] = {
+                    "enabled": True,
+                    "w_logit_bust": round(float(_co[0]), 5),
+                    "w_gefs_spread_z": round(float(_co[1]), 5),
+                    "w_lead_norm": round(float(_co[2]), 5),
+                    "intercept": round(float(_lr_bl.intercept_[0]), 5),
+                    "spread_mean": round(_sp_mu, 6),
+                    "spread_std": round(_sp_sd, 6),
+                }
+                for _ti in _test_has_gefs:
+                    _gt = np.asarray(_tspr[_ti][:, _vi], dtype=np.float64)
+                    _ok = np.isfinite(_gt)
+                    if _ok.any():
+                        _pt = np.clip(_tp_hybrid[_ti, :, _vi].astype(np.float64), 1e-6, 1.0 - 1e-6)
+                        _lgt = np.log(_pt / (1.0 - _pt))
+                        _ldt = np.broadcast_to(_lead_norm, _pt.shape)
+                        _zt = np.clip(_co[0] * _lgt + _co[1] * ((_gt - _sp_mu) / _sp_sd) + _co[2] * _ldt + float(_lr_bl.intercept_[0]), -30.0, 30.0)
+                        _tp_hybrid[_ti, :, _vi] = np.where(_ok, (1.0 / (1.0 + np.exp(-_zt))).astype(np.float32), _tp_hybrid[_ti, :, _vi])
+
+            # 1c. Optimal per-variable alert thresholds (strictly on calibration split, max CSI)
+            _rec_thresholds = {}
+            for _vi, _vname in enumerate(VAR_CODES):
+                _yt_c = (_vyb[:, :, _vi].ravel() > 0.5)
+                _yp_c = np.clip(_vp_cal[:, :, _vi].ravel(), 0.0, 1.0)
+                _best_csi, _best_info = -1.0, {}
+                for _thr in [round(0.10 + 0.05 * _k, 2) for _k in range(14)]:
+                    _pp = _yp_c >= _thr
+                    _tpc, _fpc, _fnc = int((_pp & _yt_c).sum()), int((_pp & ~_yt_c).sum()), int((~_pp & _yt_c).sum())
+                    _csi = float(_tpc / max(_tpc + _fpc + _fnc, 1))
+                    if _csi > _best_csi:
+                        _best_csi = _csi
+                        _best_info = {"threshold": _thr, "csi": round(_csi, 4), "precision": round(_tpc / max(_tpc + _fpc, 1), 4), "pod_recall": round(_tpc / max(_tpc + _fnc, 1), 4)}
+                _rec_thresholds[_vname] = _best_info
+
             # 2. Compute Baselines on Held-Out Test (Climatology strictly from train split!)
             _train_rates = staging_summary["split_base_rates"]["train"]
 
@@ -1671,10 +1793,9 @@ def _(
                     # Day-1 realized bust from previous cycle broadcast across lead window
                     _pers_p[_ni] = np.broadcast_to(_tyb[_ni - 1, 0:1], _pers_p[_ni].shape)
 
-            # (c) GEFS Ensemble Spread Logistic Regression (fit on 2022 val spread, eval on 2023 test)
+            # (c) GEFS Ensemble Spread Logistic Regression (fit on 2022 calibration spread, eval on 2023 test)
             _gefs_p = np.full_like(_tp_cal, np.nan)
-            _val_has_gefs = [i for i, s in enumerate(_vspr) if s is not None]
-            _test_has_gefs = [i for i, s in enumerate(_tspr) if s is not None]
+            _val_has_gefs = _cal_has_gefs
             if _val_has_gefs and _test_has_gefs:
                 for _vi in range(V):
                     _vx = np.concatenate([_vspr[i][:, _vi].ravel() for i in _val_has_gefs])
@@ -1729,10 +1850,72 @@ def _(
                     ("GEFS Spread Logistic", _gefs_p[:, :, _vi]),
                     ("BustNet (Raw)", _tp[:, :, _vi]),
                     ("BustNet (Calibrated)", _tp_cal[:, :, _vi]),
+                    ("BustNet + GEFS Hybrid", _tp_hybrid[:, :, _vi]),
                 ]:
                     _sc = _score_model(_tyb[:, :, _vi], _preds, ref_rate=_tr_ref)
                     if _sc:
                         _summary_rows.append({"variable": _vname, "model": _mname, **_sc})
+
+            # Per-lead-day (Days 1-10) diagnostics for calibrated BustNet & Hybrid
+            _by_lead = {}
+            for _vi, _vname in enumerate(VAR_CODES):
+                _tr_ref = float(_train_rates.get(_vname, _vyb[:, :, _vi].mean()))
+                _lead_rows = []
+                for _ti in range(T):
+                    _sc_c = _score_model(_tyb[:, _ti, _vi], _tp_cal[:, _ti, _vi], ref_rate=_tr_ref)
+                    _sc_h = _score_model(_tyb[:, _ti, _vi], _tp_hybrid[:, _ti, _vi], ref_rate=_tr_ref)
+                    _d_e = (_te_hat[:, _ti, _vi] - _tye[:, _ti, _vi]).ravel().astype(np.float64)
+                    _lead_rows.append({
+                        "day": _ti + 1,
+                        "pr_auc_cal": _sc_c["pr_auc"] if _sc_c else None,
+                        "bss_cal": _sc_c["bss"] if _sc_c else None,
+                        "pr_auc_hybrid": _sc_h["pr_auc"] if _sc_h else None,
+                        "bss_hybrid": _sc_h["bss"] if _sc_h else None,
+                        "mae": round(float(np.mean(np.abs(_d_e[np.isfinite(_d_e)]))), 4) if np.isfinite(_d_e).any() else None,
+                    })
+                _by_lead[_vname] = _lead_rows
+
+            # Cycle-level 95% block bootstrap CIs (200 resamples over cycles)
+            _boot_cis = {}
+            _n_te = len(_test_dirs)
+            if _n_te >= 4:
+                _rng_b = np.random.default_rng(42)
+                for _vi, _vname in enumerate(VAR_CODES):
+                    _tr_ref = float(_train_rates.get(_vname, _vyb[:, :, _vi].mean()))
+                    for _label, _arr in (("calibrated", _tp_cal[:, :, _vi]), ("hybrid", _tp_hybrid[:, :, _vi])):
+                        _prs, _bss_l = [], []
+                        for _ in range(200):
+                            _bi = _rng_b.integers(0, _n_te, size=_n_te)
+                            _sc_b = _score_model(_tyb[_bi, :, _vi], _arr[_bi], ref_rate=_tr_ref)
+                            if _sc_b:
+                                _prs.append(_sc_b["pr_auc"])
+                                _bss_l.append(_sc_b["bss"])
+                        if _prs:
+                            _boot_cis[f"{_vname}_{_label}"] = {
+                                "n_cycles": _n_te,
+                                "pr_auc_95ci": [round(float(np.quantile(_prs, 0.025)), 4), round(float(np.quantile(_prs, 0.975)), 4)],
+                                "bss_95ci": [round(float(np.quantile(_bss_l, 0.025)), 4), round(float(np.quantile(_bss_l, 0.975)), 4)],
+                            }
+
+            # Apples-to-apples 64-cycle Extreme Event Subset (when running full 340-cycle test!)
+            _focused_windows = [
+                ("20230115", "20230125"), ("20230505", "20230515"),
+                ("20230605", "20230616"), ("20230705", "20230725"),
+                ("20231128", "20231206"),
+            ]
+            _ev_idxs = [i for i, d in enumerate(_tdates) if any(s0 <= d <= s1 for s0, s1 in _focused_windows)]
+            _focused_rows = []
+            if _ev_idxs:
+                for _vi, _vname in enumerate(VAR_CODES):
+                    _tr_ref = float(_train_rates.get(_vname, _vyb[:, :, _vi].mean()))
+                    for _mname, _preds in [
+                        ("GEFS Spread Logistic", _gefs_p[_ev_idxs, :, _vi]),
+                        ("BustNet (Calibrated)", _tp_cal[_ev_idxs, :, _vi]),
+                        ("BustNet + GEFS Hybrid", _tp_hybrid[_ev_idxs, :, _vi]),
+                    ]:
+                        _sc = _score_model(_tyb[_ev_idxs, :, _vi], _preds, ref_rate=_tr_ref)
+                        if _sc:
+                            _focused_rows.append({"variable": _vname, "model": _mname, **_sc})
 
             # Per-variable & pooled reliability diagram bins + ECE
             def _rel_stats(_yt_arr, _yp_arr):
@@ -1819,12 +2002,20 @@ def _(
                     )
 
             eval_report = {
+                "pipeline_version": "BustNet-V3.1-Real",
+                "corpus_mode": staging_summary.get("corpus_mode", corpus_mode_ui.value),
                 "platt_params": _platt_params,
                 "platt_diagnostics": _platt_diag,
+                "gefs_meta_blender": _blender_params,
+                "recommended_thresholds": _rec_thresholds,
                 "independent_unit": "cycle",
                 "test_cycles": len(_test_dirs),
+                "focused_event_cycles": len(_ev_idxs),
                 "gefs_covered_test_cycles": len(_test_has_gefs),
                 "benchmark_table": _summary_rows,
+                "focused_event_benchmark_table": _focused_rows,
+                "by_lead_day": _by_lead,
+                "block_bootstrap_95ci": _boot_cis,
                 "reliability_bins": _rel_bins,
                 "reliability_by_variable": _rel_by_var,
                 "pooled_ece_diagnostic_only": _rel_pooled["ece"],
@@ -1833,7 +2024,15 @@ def _(
                 "case_studies_2023": _case_rows,
             }
             (_weights_dir / "calibration.json").write_text(
-                json.dumps({"platt_params": _platt_params, "diagnostics": _platt_diag}, indent=2),
+                json.dumps(
+                    {
+                        "platt_params": _platt_params,
+                        "diagnostics": _platt_diag,
+                        "gefs_meta_blender": _blender_params,
+                        "recommended_thresholds": _rec_thresholds,
+                    },
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
             (_weights_dir / "eval_2023_report.json").write_text(json.dumps(eval_report, indent=2), encoding="utf-8")
