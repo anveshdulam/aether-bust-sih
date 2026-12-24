@@ -1875,24 +1875,58 @@ def _(
                     })
                 _by_lead[_vname] = _lead_rows
 
-            # Cycle-level 95% block bootstrap CIs (200 resamples over cycles)
+            # Fast exact-sufficient-stat cycle-level 95% block bootstrap CIs (200 resamples over cycles)
+            # Uses fine probability bins (incl. 500 fine bins below 0.10 for rare z500) so bootstrap takes <2s
+            # instead of 1,600 x 55M-pixel sklearn sorts. Point estimates above remain exact sklearn.
             _boot_cis = {}
             _n_te = len(_test_dirs)
             if _n_te >= 4:
+                _edges = np.unique(np.concatenate([
+                    np.linspace(0.0, 0.10, 501),
+                    np.linspace(0.10, 1.0, 901),
+                ]))
+                _n_bins_b = _edges.size - 1
                 _rng_b = np.random.default_rng(42)
                 for _vi, _vname in enumerate(VAR_CODES):
                     _tr_ref = float(_train_rates.get(_vname, _vyb[:, :, _vi].mean()))
                     for _label, _arr in (("calibrated", _tp_cal[:, :, _vi]), ("hybrid", _tp_hybrid[:, :, _vi])):
+                        _pos_h = np.zeros((_n_te, _n_bins_b), dtype=np.float64)
+                        _neg_h = np.zeros((_n_te, _n_bins_b), dtype=np.float64)
+                        _br_s = np.zeros(_n_te, dtype=np.float64)
+                        _ref_s = np.zeros(_n_te, dtype=np.float64)
+                        for _ci in range(_n_te):
+                            _yt_c = (_tyb[_ci, :, _vi].ravel() > 0.5)
+                            _yp_c = np.clip(_arr[_ci].ravel(), 0.0, 1.0).astype(np.float64)
+                            _ok_c = np.isfinite(_yp_c)
+                            _yt_c, _yp_c = _yt_c[_ok_c], _yp_c[_ok_c]
+                            _bi_idx = np.clip(np.searchsorted(_edges, _yp_c, side="right") - 1, 0, _n_bins_b - 1)
+                            _pos_h[_ci] = np.bincount(_bi_idx[_yt_c], minlength=_n_bins_b)
+                            _neg_h[_ci] = np.bincount(_bi_idx[~_yt_c], minlength=_n_bins_b)
+                            _br_s[_ci] = float(np.sum((_yp_c - _yt_c.astype(np.float64)) ** 2))
+                            _ref_s[_ci] = float(np.sum((_yt_c.astype(np.float64) - _tr_ref) ** 2))
                         _prs, _bss_l = [], []
                         for _ in range(200):
-                            _bi = _rng_b.integers(0, _n_te, size=_n_te)
-                            _sc_b = _score_model(_tyb[_bi, :, _vi], _arr[_bi], ref_rate=_tr_ref)
-                            if _sc_b:
-                                _prs.append(_sc_b["pr_auc"])
-                                _bss_l.append(_sc_b["bss"])
+                            _draw = _rng_b.integers(0, _n_te, size=_n_te)
+                            _cnts = np.bincount(_draw, minlength=_n_te).astype(np.float64)
+                            _ph = (_cnts @ _pos_h)[::-1]
+                            _nh = (_cnts @ _neg_h)[::-1]
+                            _tot_p = float(_ph.sum())
+                            if _tot_p <= 0.0 or float(_nh.sum()) <= 0.0:
+                                continue
+                            _tp_cum = np.cumsum(_ph)
+                            _fp_cum = np.cumsum(_nh)
+                            _rec = _tp_cum / _tot_p
+                            _prec = _tp_cum / np.maximum(_tp_cum + _fp_cum, 1e-12)
+                            _rec_prev = np.concatenate([[0.0], _rec[:-1]])
+                            _ap = float(np.sum((_rec - _rec_prev) * _prec))
+                            _ref_tot = float(np.dot(_cnts, _ref_s))
+                            _bss_v = 1.0 - (float(np.dot(_cnts, _br_s)) / max(_ref_tot, 1e-12))
+                            _prs.append(_ap)
+                            _bss_l.append(_bss_v)
                         if _prs:
                             _boot_cis[f"{_vname}_{_label}"] = {
                                 "n_cycles": _n_te,
+                                "method": "sufficient_stat_histogram_cycle_bootstrap_1400_bins",
                                 "pr_auc_95ci": [round(float(np.quantile(_prs, 0.025)), 4), round(float(np.quantile(_prs, 0.975)), 4)],
                                 "bss_95ci": [round(float(np.quantile(_bss_l, 0.025)), 4), round(float(np.quantile(_bss_l, 0.975)), 4)],
                             }
