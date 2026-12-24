@@ -46,3 +46,10 @@ CLAUDE.md
 
 .agent/
 .agents/
+
+# Legacy synthetic/smoke scripts kept locally only (removed from Git)
+scripts/train_bustnet.py
+scripts/training/run_smoke_test_env.py
+backend/smoke.py
+scripts/stress_test.py
+scripts/smoke_e2e.sh

@@ -25,7 +25,7 @@ jobs:
       - name: Syntax check key scripts
         working-directory: .
         run: |
-          python -m py_compile scripts/marimo_real_training.py scripts/evaluate_model.py scripts/train_bustnet.py scripts/verify_model_artifacts.py
+          python -m py_compile scripts/marimo_real_training.py scripts/evaluate_model.py scripts/verify_model_artifacts.py
       - name: Run remediation verification tests
         run: |
           pytest tests/test_data_integrity.py \
