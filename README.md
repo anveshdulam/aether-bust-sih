@@ -9,7 +9,7 @@
 ![Docker](https://img.shields.io/badge/Docker%20Compose-Healthy%20%26%20Verified-0ea5e9?style=for-the-badge)
 ![Tests](https://img.shields.io/badge/Backend%20Tests-115%20Passing%20(venv)-22c55e?style=for-the-badge)
 
-[**📄 SIH Pitch Deck**](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) · [**📖 Architecture**](PROJECT_CONTEXT.md) · [**📈 Evaluation & CIs**](docs/EVALUATION.md) · [**🧪 Model Card**](remediation/model_release/model_card.md) · [**🎯 Judge Q&A**](remediation/sih_evidence/judge_qa_and_demo_guide.md)
+[**📄 SIH Pitch Deck**](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) · [**📖 Architecture**](PROJECT_CONTEXT.md) · [**📈 Evaluation & CIs**](docs/evaluation.md) · [**🧪 Model Card**](remediation/model_release/model_card.md) · [**🎯 Judge Q&A**](remediation/sih_evidence/judge_qa_and_demo_guide.md)
 
 </div>
 
