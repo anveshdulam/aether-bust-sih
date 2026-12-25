@@ -1,0 +1,137 @@
+{
+  "platt_params": {
+    "t2m": {
+      "a": 2.2917,
+      "b": -1.1682
+    },
+    "tp": {
+      "a": 2.3812,
+      "b": -3.3994
+    },
+    "z500": {
+      "a": 1.7339,
+      "b": -4.3733
+    },
+    "ws850": {
+      "a": 2.8958,
+      "b": -2.5212
+    }
+  },
+  "diagnostics": {
+    "sampling": "stratified_by_cycle_and_lead_day",
+    "seed": 42,
+    "variables": {
+      "t2m": {
+        "sample_count": 199850,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 7,
+        "a_hit_upper_bound": false,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.2917,
+          "b": -1.1682,
+          "optimizer_success": true
+        }
+      },
+      "tp": {
+        "sample_count": 199850,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 10,
+        "a_hit_upper_bound": false,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.3812,
+          "b": -3.3994,
+          "optimizer_success": true
+        }
+      },
+      "z500": {
+        "sample_count": 199850,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 9,
+        "a_hit_upper_bound": false,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 1.7339,
+          "b": -4.3733,
+          "optimizer_success": true
+        }
+      },
+      "ws850": {
+        "sample_count": 199850,
+        "optimizer_success": true,
+        "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "iterations": 9,
+        "a_hit_upper_bound": false,
+        "a_hit_lower_bound": false,
+        "wide_bound_sensitivity": {
+          "a": 2.8958,
+          "b": -2.5212,
+          "optimizer_success": true
+        }
+      }
+    }
+  },
+  "gefs_meta_blender": {
+    "t2m": {
+      "enabled": true,
+      "w_logit_bust": 1.02343,
+      "w_gefs_spread_z": 0.01309,
+      "w_lead_norm": -0.04802,
+      "intercept": 0.04049,
+      "spread_mean": 0.790772,
+      "spread_std": 0.507057
+    },
+    "tp": {
+      "enabled": true,
+      "w_logit_bust": 1.18734,
+      "w_gefs_spread_z": 0.3738,
+      "w_lead_norm": 3.40082,
+      "intercept": -2.03092,
+      "spread_mean": 0.988729,
+      "spread_std": 2.344732
+    },
+    "z500": {
+      "enabled": true,
+      "w_logit_bust": 0.39548,
+      "w_gefs_spread_z": 1.07137,
+      "w_lead_norm": 2.48595,
+      "intercept": -5.79378,
+      "spread_mean": 10.936753,
+      "spread_std": 7.646316
+    },
+    "ws850": {
+      "enabled": false,
+      "reason": "no_finite_gefs"
+    }
+  },
+  "recommended_thresholds": {
+    "t2m": {
+      "threshold": 0.3,
+      "csi": 0.4513,
+      "precision": 0.5121,
+      "pod_recall": 0.7915
+    },
+    "tp": {
+      "threshold": 0.2,
+      "csi": 0.3015,
+      "precision": 0.4241,
+      "pod_recall": 0.5104
+    },
+    "z500": {
+      "threshold": 0.1,
+      "csi": 0.1139,
+      "precision": 0.2023,
+      "pod_recall": 0.2068
+    },
+    "ws850": {
+      "threshold": 0.2,
+      "csi": 0.2503,
+      "precision": 0.3977,
+      "pod_recall": 0.403
+    }
+  }
+}
