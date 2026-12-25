@@ -1,20 +1,20 @@
 {
   "platt_params": {
     "t2m": {
-      "a": 2.5,
-      "b": -1.4085
+      "a": 2.2361,
+      "b": -1.2234
     },
     "tp": {
-      "a": 2.5,
-      "b": -3.2533
+      "a": 1.9513,
+      "b": -2.9379
     },
     "z500": {
-      "a": 2.1777,
-      "b": -3.7629
+      "a": 1.9347,
+      "b": -2.9648
     },
     "ws850": {
-      "a": 2.5,
-      "b": -2.5894
+      "a": 2.4109,
+      "b": -2.5693
     }
   },
   "diagnostics": {
@@ -22,57 +22,116 @@
     "seed": 42,
     "variables": {
       "t2m": {
-        "sample_count": 200000,
+        "sample_count": 199850,
         "optimizer_success": true,
         "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
-        "iterations": 8,
-        "a_hit_upper_bound": true,
+        "iterations": 7,
+        "a_hit_upper_bound": false,
         "a_hit_lower_bound": false,
         "wide_bound_sensitivity": {
-          "a": 2.5273,
-          "b": -1.4162,
+          "a": 2.2361,
+          "b": -1.2234,
           "optimizer_success": true
         }
       },
       "tp": {
-        "sample_count": 200000,
+        "sample_count": 199850,
         "optimizer_success": true,
         "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
         "iterations": 9,
-        "a_hit_upper_bound": true,
+        "a_hit_upper_bound": false,
         "a_hit_lower_bound": false,
         "wide_bound_sensitivity": {
-          "a": 2.5773,
-          "b": -3.27,
+          "a": 1.9513,
+          "b": -2.9379,
           "optimizer_success": true
         }
       },
       "z500": {
-        "sample_count": 200000,
+        "sample_count": 199850,
         "optimizer_success": true,
         "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
         "iterations": 11,
         "a_hit_upper_bound": false,
         "a_hit_lower_bound": false,
         "wide_bound_sensitivity": {
-          "a": 2.1777,
-          "b": -3.7629,
+          "a": 1.9347,
+          "b": -2.9648,
           "optimizer_success": true
         }
       },
       "ws850": {
-        "sample_count": 200000,
+        "sample_count": 199850,
         "optimizer_success": true,
         "optimizer_message": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
-        "iterations": 9,
-        "a_hit_upper_bound": true,
+        "iterations": 8,
+        "a_hit_upper_bound": false,
         "a_hit_lower_bound": false,
         "wide_bound_sensitivity": {
-          "a": 2.9925,
-          "b": -2.6292,
+          "a": 2.4109,
+          "b": -2.5693,
           "optimizer_success": true
         }
       }
+    }
+  },
+  "gefs_meta_blender": {
+    "t2m": {
+      "enabled": true,
+      "w_logit_bust": 1.02915,
+      "w_gefs_spread_z": 0.02352,
+      "w_lead_norm": -0.30439,
+      "intercept": 0.18022,
+      "spread_mean": 0.790772,
+      "spread_std": 0.507057
+    },
+    "tp": {
+      "enabled": true,
+      "w_logit_bust": 0.964,
+      "w_gefs_spread_z": 0.42904,
+      "w_lead_norm": 1.90056,
+      "intercept": -1.81378,
+      "spread_mean": 0.988729,
+      "spread_std": 2.344732
+    },
+    "z500": {
+      "enabled": true,
+      "w_logit_bust": 0.29567,
+      "w_gefs_spread_z": 1.13802,
+      "w_lead_norm": 2.10719,
+      "intercept": -5.98046,
+      "spread_mean": 10.936753,
+      "spread_std": 7.646316
+    },
+    "ws850": {
+      "enabled": false,
+      "reason": "no_finite_gefs"
+    }
+  },
+  "recommended_thresholds": {
+    "t2m": {
+      "threshold": 0.3,
+      "csi": 0.4668,
+      "precision": 0.5353,
+      "pod_recall": 0.7849
+    },
+    "tp": {
+      "threshold": 0.2,
+      "csi": 0.3383,
+      "precision": 0.4984,
+      "pod_recall": 0.513
+    },
+    "z500": {
+      "threshold": 0.1,
+      "csi": 0.112,
+      "precision": 0.2656,
+      "pod_recall": 0.1623
+    },
+    "ws850": {
+      "threshold": 0.15,
+      "csi": 0.2384,
+      "precision": 0.3078,
+      "pod_recall": 0.5143
     }
   }
 }
