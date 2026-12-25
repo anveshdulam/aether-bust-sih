@@ -41,7 +41,7 @@ def _():
 
 @app.cell
 def _(mo, shutil, subprocess, sys):
-    # Ensure core scientific packages exist in the cloud container
+    # Fail loudly on missing dependencies instead of mutating the environment at runtime.
     _required = [
         ("torch", "torch"),
         ("numpy", "numpy"),
@@ -63,11 +63,16 @@ def _(mo, shutil, subprocess, sys):
     for _mod, _pkg in _required:
         try:
             __import__(_mod)
-        except Exception:
+        except ModuleNotFoundError:
             _missing.append(_pkg)
 
     if _missing:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *_missing])
+        raise RuntimeError(
+            "Missing training dependencies: "
+            + ", ".join(_missing)
+            + ". Install the training environment first via: "
+            + "pip install -r requirements-training.txt"
+        )
 
     import fsspec
     import numpy as np

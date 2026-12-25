@@ -238,19 +238,8 @@ class ChatAgent:
         # Build context
         context_msg = f"User Message: {message}\n\nCurrent UI State:\n{json.dumps(ui_snapshot)}"
         
-        # We define a list of callables for google-genai
-        tool_funcs = [
-            chat_tools.get_run_summary,
-            chat_tools.get_hotspots,
-            chat_tools.get_region_stats,
-            chat_tools.get_attribution,
-            chat_tools.compare_days,
-            chat_tools.set_day,
-            chat_tools.select_point,
-            chat_tools.set_layer,
-            chat_tools.highlight_bbox,
-            chat_tools.fly_to
-        ]
+        # Single source of truth for Gemini tool schemas & dispatch registry
+        tool_funcs = list(chat_tools.ALL_TOOL_SCHEMAS)
 
         # Build explicit conversation history so raw Part objects (incl. thought_signature) stay intact.
         contents: list[types.Content] = [
@@ -273,6 +262,9 @@ class ChatAgent:
         )
 
         default_day = int(ui_snapshot.get("lead_time_day", 1) or 1)
+        tool_registry = chat_tools.build_tool_registry(
+            self, default_run_id=run_id, default_day=default_day
+        )
 
         for _attempt in range(5):
             try:
@@ -299,49 +291,12 @@ class ChatAgent:
 
                             result: dict | list = {"error": "Tool not implemented"}
                             try:
-                                arg_run_id = str(args.get("run_id") or run_id)
-                                if fc.name == "get_run_summary":
-                                    result = self._get_run_summary(arg_run_id)
-                                elif fc.name == "get_hotspots":
-                                    result = self._get_hotspots(
-                                        arg_run_id,
-                                        int(args.get("day", default_day)),
-                                        int(args.get("top_k", 5)),
-                                        float(args.get("threshold", 0.3)),
-                                    )
-                                elif fc.name == "get_region_stats":
-                                    result = self._get_region_stats(
-                                        arg_run_id,
-                                        int(args.get("day", default_day)),
-                                        list(args.get("bbox", [68.0, 6.0, 99.75, 37.75])),
-                                    )
-                                elif fc.name == "get_attribution":
-                                    result = self._get_attribution(
-                                        arg_run_id,
-                                        float(args["lat"]),
-                                        float(args["lon"]),
-                                        int(args.get("day", default_day)),
-                                    )
-                                elif fc.name == "compare_days":
-                                    result = self._compare_days(
-                                        arg_run_id,
-                                        int(args["day_a"]),
-                                        int(args["day_b"]),
-                                        args.get("bbox"),
-                                    )
-                                elif fc.name == "fly_to":
-                                    result = chat_tools.fly_to(
-                                        float(args["lat"]),
-                                        float(args["lon"]),
-                                        float(args.get("zoom", 6.0)),
-                                    )
-                                    yield "data: " + json.dumps(
-                                        {"type": "ui_action", "action": result["_ui_action"], "params": result["params"]}
-                                    ) + "\n\n"
-                                    result = {"status": "ui_updated"}
-                                elif hasattr(chat_tools, fc.name):
-                                    result = getattr(chat_tools, fc.name)(**args)
-                                    if "_ui_action" in result:
+                                handler = tool_registry.get(fc.name)
+                                if handler is None:
+                                    result = {"error": f"Unknown tool: {fc.name}"}
+                                else:
+                                    result = handler(args)
+                                    if isinstance(result, dict) and "_ui_action" in result:
                                         yield "data: " + json.dumps(
                                             {"type": "ui_action", "action": result["_ui_action"], "params": result["params"]}
                                         ) + "\n\n"
