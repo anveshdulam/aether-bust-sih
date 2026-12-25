@@ -106,3 +106,36 @@ def test_inference_cache_invalidates_when_model_hash_changes(tmp_path: Path):
     runner.run(rid)
     meta2 = json.loads((d / "inference_meta.json").read_text(encoding="utf-8"))
     assert meta2["model_sha256"] == "hash_v2"
+
+
+def test_default_run_id_ignores_malformed_manifest_and_unverified_dir(tmp_path: Path):
+    bad = tmp_path / "zzz_unverified_run"
+    bad.mkdir(parents=True)
+    np.save(bad / "X.npy", np.zeros((1, T, C, H, W), dtype=np.float32))
+    (bad / "run_manifest.json").write_text("{bad json", encoding="utf-8")
+
+    settings = Settings(ARTIFACTS_DIR=str(tmp_path), MODEL_WEIGHTS_PATH="")
+    svc = RunService(settings)
+    assert svc.default_run_id() == "synthetic_demo_001"
+
+
+def test_cache_key_changes_when_input_or_manifest_changes(tmp_path: Path):
+    rid = "mutable_run"
+    d = tmp_path / rid
+    d.mkdir(parents=True)
+    x_path = d / "X.npy"
+    mf_path = d / "run_manifest.json"
+    np.save(x_path, np.zeros((1, T, C, H, W), dtype=np.float32))
+    mf_path.write_text(json.dumps({"preprocessing_version": "v3.0"}), encoding="utf-8")
+
+    settings = Settings(ARTIFACTS_DIR=str(tmp_path), MODEL_WEIGHTS_PATH="")
+    svc = RunService(settings)
+    k1 = svc._cache_key(rid)
+
+    np.save(x_path, np.ones((1, T, C, H, W), dtype=np.float32))
+    k2 = svc._cache_key(rid)
+    assert k1 != k2
+
+    mf_path.write_text(json.dumps({"preprocessing_version": "v3.1"}), encoding="utf-8")
+    k3 = svc._cache_key(rid)
+    assert k2 != k3

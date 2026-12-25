@@ -1,7 +1,7 @@
 <div align="center">
 
 # 🌩️ AETHER-BUST
-### **The "Co-Pilot" That Warns You When Weather Forecasts Are About To Be Wrong — And Shows You Why**
+### **Medium-Range NOAA GFS–ERA5 Forecast Discrepancy Estimator (India 0.25°)**
 
 ![Problem Statement](https://img.shields.io/badge/SIH26079-Ministry%20of%20Earth%20Sciences-0284c7?style=for-the-badge)
 ![Model](https://img.shields.io/badge/BustNet%20V3.1-922%20Real%20GFS%20%2B%20ERA5%20Cycles-10b981?style=for-the-badge)
@@ -16,28 +16,22 @@
 ---
 
 ## ⚡ Quick Jump
-[Explain It Simply](#-the-30-second-explanation-no-phd-required) · [How It Works](#-how-aether-bust-works-end-to-end) · [Real Results](#-real-world-results-bustnet-v3) · [Run It in Docker](#-run-it-yourself-in-2-minutes) · [What's Real vs Planned](#-honest-capability-matrix) · [Judge Q&A](#-tough-questions-judges-ask) · [Remediation History](#-how-we-audited--bulletproofed-the-project-14-phases)
+[Overview](#-overview) · [Architecture](#-how-aether-bust-works-end-to-end) · [Results](#-real-world-results-bustnet-v31-ablation-a--active-verified-release) · [Setup](#-run-it-locally) · [Status Matrix](#-honest-capability-matrix) · [Judge Q&A](#-tough-questions-judges-ask) · [Remediation Log](#-remediation-history-phases-014--v31)
 
 ---
 
-## 🧠 The 30-Second Explanation (No PhD Required!)
+## 🧠 Overview
 
-> Imagine your favorite weather app says **"Light drizzle tomorrow, 28°C."**  
-> Now imagine a massive cyclone actually slams into the coast — **300 mm of rain, flooded streets, no warning.**  
-> Meteorologists call a huge weather-model mistake like that a **Forecast Bust**.
-
-**AETHER-BUST does NOT try to replace weather models like NOAA GFS or ECMWF.**  
-Instead, think of it like a **check-engine light sitting right next to the forecast**:
+AETHER-BUST estimates the probability and expected magnitude of large **NOAA GFS–ERA5 verification discrepancies** ("forecast busts") across India (`0.25°`, `128 × 128`) for lead days **1–10**. It does **not** replace numerical weather prediction models; it sits alongside GFS to help forecasters inspect where verification errors are more likely to occur.
 
 | Without AETHER-BUST | With AETHER-BUST |
 |---|---|
-| Disaster teams see one confident-looking map from GFS and hope it's right. | Teams see **where and when** GFS is likely to fail over the next **10 days** (`0%–100%` calibrated bust risk). |
-| When a forecast breaks, nobody knows how bad the error could be. | AETHER-BUST predicts **both** the *chance* of a bust **and** the *size* of the expected error (in °C, mm, m/s, gpm). |
-| AI feels like a scary "black box." | Click any risky spot on the map → **Explainable AI (XAI)** highlights which weather inputs made the model flag that spot. |
-| Operators waste time pulling raw GRIB files manually. | One-click **SYNC** (and 6-hour auto-sync) pulls live **10-day NOAA GFS** forecasts straight off AWS S3 into the console. |
+| Forecasters inspect a single deterministic GFS forecast field. | View calibrated `0%–100%` GFS–ERA5 discrepancy probabilities across Days 1–10. |
+| No direct estimate of expected discrepancy size. | Outputs both bust probability and expected error magnitude (`K`, `mm`, `m/s`, `gpm`). |
+| Model predictions lack diagnostic context. | Click any grid cell to inspect **model-input attribution** (Grad-CAM / Integrated Gradients — sensitivity, not physical causation). |
+| Pulling GRIB2 cycles manually is repetitive. | TopBar **SYNC** (and optional 6h auto-sync) fetches `12Z` NOAA GFS cycles from AWS S3. |
 
-**Why this matters for SIH26079 (MoES):**  
-Knowing *when not to trust the forecast* saves lives, buys early warning time for evacuations, and helps forecasters switch to radar, satellite, and nowcasting **before** a disaster hits.
+**Intended SIH26079 (MoES) application:** Providing an interpretable discrepancy-risk layer is *intended* to support forecaster situational awareness and help prioritize radar/satellite/nowcasting attention. Official NDMA/IMD emergency dispatch and real-world operational impact have **not** yet been demonstrated.
 
 ---
 
@@ -153,7 +147,9 @@ Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA
 
 ---
 
-## 🚀 Run It Yourself in 2 Minutes
+## 🚀 Run It Locally
+
+> **Binary weights notice:** Large `.pt` and `.onnx` files are excluded from Git via `.gitignore`. Place the verified V3.1 Ablation A artifacts in `backend/app/ml/weights/` (see [artifact_manifest.json](remediation/model_release/artifact_manifest.json) and the GitHub Releases page once published) before running `docker compose up`. Without weights, the stack intentionally starts in `BASELINE_MODE` (`Model Unavailable`).
 
 **Prerequisites:** Docker Desktop (`>= 24`), ~8 GB RAM, free ports `5173`, `8000`, `27017`.
 
@@ -163,7 +159,7 @@ git clone https://github.com/anveshdulam/aether-bust-sih.git
 cd aether-bust-sih
 cp .env.example .env
 
-# 2. Place BustNet V3 binary weights in backend/app/ml/weights/ (gitignored) & verify hashes:
+# 2. Verify placed BustNet V3.1 Ablation A weights & hashes (backend/app/ml/weights/)
 python scripts/verify_model_artifacts.py
 
 # 3. Start localhost-bound Docker stack (MongoDB + FastAPI + React/Nginx)
@@ -175,9 +171,9 @@ curl.exe -sS http://127.0.0.1:8000/health
 
 Open **http://127.0.0.1:5173**!
 
-**What to try in the live dashboard (2-minute tour):**
+**What to try in the console:**
 1. Check the **TopBar badge** → `GFS · Live` (or `GFS · Stale (>36h)` / `Demo (synthetic)` / `Model Unavailable`). Hover it to see exact UTC init time, SHA-256 prefix, model lifecycle, and Platt calibration status.
-2. Click **`SYNC`** in the TopBar to pull the newest `12Z` 10-day NOAA GFS cycle directly from AWS S3 (`gfs_20261223_12z` synced in ~48 seconds!).
+2. Click **`SYNC`** in the TopBar to pull the newest `12Z` 10-day NOAA GFS cycle directly from AWS S3 *(historical example: cycle `gfs_20261223_12z` synced in ~48 seconds on Dec 23, 2026; considered stale after 36h)*.
 3. Select **Bust Probability**, drag the **Day 1–10 scrubber**, and switch between **Dark Radar** and **Daylight Chart** themes.
 4. Click any flagged hotspot → inspect **XAI Attribution** (Grad-CAM heatmap + Integrated Gradients bar chart — gated strictly to verified trained checkpoints).
 5. Open **Analyst** (top right) → ask *"Compare Day 1 vs Day 5 bust risk"* or *"What are the region stats over the Bay of Bengal?"* (computed directly from real BustNet arrays!).
@@ -233,7 +229,7 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 | **Explainability (Grad-CAM + Integrated Gradients)** | Implemented | Verified-checkpoint gate (HTTP `503` otherwise), CPU/CUDA device-safe, `API_IG_STEPS=8` |
 | **Chatbot & AI Analyst** | Implemented | Real-array `compare_days`, full `region_stats`, `0.15` XAI gate, runtime provenance |
 | **Automated tests & GitHub Actions CI** | Implemented | `.github/workflows/ci.yml`, `backend/.venv` (`110 + 17/17` verified after `pandas<3` pin), Vitest `3/3`, Vite build |
-| **Live NOAA S3 GFS auto-sync (`12Z`)** | **Implemented & Verified** | Auto-synced `gfs_20261223_12z` (`mean_conf 92.05%`) inside Docker |
+| **Live NOAA S3 GFS auto-sync (`12Z`)** | **Implemented & Verified** | Verified historical sync `gfs_20261223_12z` on Dec 23, 2026 (`no_bust_score` avg `92.05%`; complement of weighted risk, not epistemic uncertainty) |
 | **Frozen V2 baseline archive** | Archived | `remediation/v2_baseline/` & `.tools/v2_frozen_baseline/` |
 | **Binary `.pt`/`.onnx` hosting in Git** | Local / Release Only | Excluded via `.gitignore` (verify with `scripts/verify_model_artifacts.py`) |
 | **Live GEFS hybrid runtime blending & `z500` specialist** | Planned | Offline GEFS meta-blender verified in V3.1 eval; runtime backend runs standalone BustNet |
@@ -242,7 +238,9 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 
 ---
 
-## 🛠️ How We Audited & Bulletproofed the Project (14 Phases)
+## 🛠️ Remediation History (Phases 0–14 + V3.1)
+
+*(The earlier synthetic prototype log is archived at [docs/history/legacy_prototype_phase_log.md](docs/history/legacy_prototype_phase_log.md).)*
 
 <details>
 <summary><b>Click to expand: Every scientific, ML & security fix from Phases 0–14 + Live Docker</b></summary>
