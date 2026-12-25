@@ -7,7 +7,7 @@
 ![Model](https://img.shields.io/badge/BustNet%20V3.1-922%20Real%20GFS%20%2B%20ERA5%20Cycles-10b981?style=for-the-badge)
 ![ONNX](https://img.shields.io/badge/ONNX%20CPU-627.4ms%20%7C%202.26e--6%20Parity-6366f1?style=for-the-badge)
 ![Docker](https://img.shields.io/badge/Docker%20Compose-Healthy%20%26%20Verified-0ea5e9?style=for-the-badge)
-![Tests](https://img.shields.io/badge/Backend%20Tests-115%20Passing%20(venv)-22c55e?style=for-the-badge)
+![Tests](https://img.shields.io/badge/CI%20Tests-39%20Passing%20%7C%20docker--smoke%20green-22c55e?style=for-the-badge)
 
 [**📄 SIH Pitch Deck**](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) · [**📖 Architecture**](PROJECT_CONTEXT.md) · [**📈 Evaluation & CIs**](docs/evaluation.md) · [**🧪 Model Card**](remediation/model_release/model_card.md) · [**🎯 Judge Q&A**](remediation/sih_evidence/judge_qa_and_demo_guide.md)
 
@@ -149,7 +149,7 @@ Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA
 
 ## 🚀 Run It Locally
 
-> **Binary weights notice:** Large `.pt` and `.onnx` files are excluded from Git via `.gitignore`. Place the verified V3.1 Ablation A artifacts in `backend/app/ml/weights/` (see [artifact_manifest.json](remediation/model_release/artifact_manifest.json) and the GitHub Releases page once published) before running `docker compose up`. Without weights, the stack intentionally starts in `BASELINE_MODE` (`Model Unavailable`).
+> **Binary weights notice (SIH26079):** Large `.pt` and `.onnx` files are excluded from Git via `.gitignore` and kept private during the active competition (provided to judges on request / during live evaluation). SHA-256 checksums are published in [artifact_manifest.json](remediation/model_release/artifact_manifest.json) and verified locally via `scripts/verify_model_artifacts.py`. Without weights, the stack intentionally starts in `BASELINE_MODE` (`Model Unavailable`).
 
 **Prerequisites:** Docker Desktop (`>= 24`), ~8 GB RAM, free ports `5173`, `8000`, `27017`.
 
@@ -225,13 +225,13 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 | **BustNet V3.1 Ablation A (full corpus, promoted)** | **Implemented & Verified** | `remediation/v3_1_ablation_a/` (`922` ready cycles, `0` Platt bound hits, `7/7` SHA-256 verified) |
 | **BustNet V3.1 Ablation B (`z500` focal/weight study)** | Archived Ablation | `remediation/v3_1_ablation_b/` (`930` cycles, flipped standalone `z500` BSS positive) |
 | **ONNX Runtime CPU acceleration** | **Implemented & Verified** | `627.4 ms` median, `bust max |diff| = 2.26e-06`, `error = 1.47e-04` |
-| **Live Docker Compose stack (`127.0.0.1`)** | **Implemented & Verified** | `aether_mongo` + `aether_backend` (`healthy`, `TRAINED_READY`) + `aether_frontend` (`HTTP 200`) |
+| **Live Docker Compose stack (`127.0.0.1`)** | **Implemented & Verified** | `aether_mongo` + `aether_backend` (`healthy`, `TRAINED_READY`, `b4ab8919...`) + `aether_frontend` (`HTTP 200`) |
 | **Explainability (Grad-CAM + Integrated Gradients)** | Implemented | Verified-checkpoint gate (HTTP `503` otherwise), CPU/CUDA device-safe, `API_IG_STEPS=8` |
-| **Chatbot & AI Analyst** | Implemented | Real-array `compare_days`, full `region_stats`, `0.15` XAI gate, runtime provenance |
-| **Automated tests & GitHub Actions CI** | Implemented | `.github/workflows/ci.yml`, `backend/.venv` (`110 + 17/17` verified after `pandas<3` pin), Vitest `3/3`, Vite build |
+| **Chatbot & AI Analyst** | Implemented | Single `chat_tools.py` registry, real-array `compare_days`, full `region_stats`, `0.15` XAI gate, runtime provenance |
+| **Automated tests & GitHub Actions CI** | **Implemented & Green** | `.github/workflows/ci.yml` (`node24` actions, `39/39` CI+V3.1 pytest, Vitest `3/3`, Vite build, **`docker-smoke`** green) |
 | **Live NOAA S3 GFS auto-sync (`12Z`)** | **Implemented & Verified** | Verified historical sync `gfs_20261223_12z` on Dec 23, 2026 (`no_bust_score` avg `92.05%`; complement of weighted risk, not epistemic uncertainty) |
 | **Frozen V2 baseline archive** | Archived | `remediation/v2_baseline/` & `.tools/v2_frozen_baseline/` |
-| **Binary `.pt`/`.onnx` hosting in Git** | Local / Release Only | Excluded via `.gitignore` (verify with `scripts/verify_model_artifacts.py`) |
+| **Binary `.pt`/`.onnx` distribution** | Private During SIH26079 | Excluded via `.gitignore`; hashes published in `SHA256SUMS` (verify with `scripts/verify_model_artifacts.py`) |
 | **Live GEFS hybrid runtime blending & `z500` specialist** | Planned | Offline GEFS meta-blender verified in V3.1 eval; runtime backend runs standalone BustNet |
 | **ECMWF operational integration / global grid** | Planned | Currently NOAA GFS `12Z`, India `0.25°` (`128×128`) |
 | **Official NDMA / IMD warning dispatch** | Not Demonstrated | Exports draft OASIS CAP-v1.2 XML for human forecaster review only |

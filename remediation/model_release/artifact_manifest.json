@@ -16,7 +16,7 @@
   "frozen_v2_archive": "remediation/v2_baseline/v2_manifest.json",
   "frozen_v3_archive": "remediation/v3_release/manifest.json",
   "ablation_b_archive": "remediation/v3_1_ablation_b/manifest.json",
-  "binary_distribution": "Large .pt and .onnx files are excluded by .gitignore. Attach them to a versioned GitHub Release or place them locally in backend/app/ml/weights/ and run scripts/verify_model_artifacts.py.",
+  "binary_distribution": "Large .pt and .onnx files are excluded by .gitignore and kept private during active SIH26079 judging (provided to judges on request / during live demo). Place verified copies in backend/app/ml/weights/ and run scripts/verify_model_artifacts.py.",
   "onnx_parity": {
     "pytorch_cpu_median_ms": 843.4,
     "onnx_rt_cpu_median_ms": 627.4,
