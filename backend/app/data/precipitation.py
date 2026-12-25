@@ -55,11 +55,15 @@ def deaccumulate_daily_precip(
         raise PrecipitationValidationError(
             f"Negative Day 1 cumulative precipitation {day0_min:.3f} mm at cell ({y}, {x})."
         )
+    if day0_min < -tol_mm:
+        y, x = np.unravel_index(int(np.argmin(arr[0])), arr[0].shape)
+        raise PrecipitationValidationError(
+            f"Negative Day 1 cumulative precipitation {day0_min:.3f} mm exceeds rounding "
+            f"tolerance -{tol_mm:.3f} mm at cell ({y}, {x})."
+        )
 
     daily = np.empty_like(arr, dtype=np.float32)
-    daily[0] = np.where((arr[0] < 0.0) & (arr[0] >= -max_reset_mm), np.float32(0.0), arr[0])
-    if (daily[0] < 0.0).any():
-        daily[0] = np.maximum(daily[0], np.float32(0.0))
+    daily[0] = np.where((arr[0] < 0.0) & (arr[0] >= -tol_mm), np.float32(0.0), arr[0])
 
     for d_idx in range(1, arr.shape[0]):
         diff = arr[d_idx] - arr[d_idx - 1]

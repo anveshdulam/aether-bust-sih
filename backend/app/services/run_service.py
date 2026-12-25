@@ -5,10 +5,14 @@ the API boundary, and MongoDB persistence of runs/detections/attributions.
 """
 
 import hashlib
+import json
+import logging
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timezone
 from threading import Lock
+
+logger = logging.getLogger(__name__)
 
 import numpy as np
 from fastapi import Request
@@ -162,8 +166,40 @@ class RunService:
 
     # -- inference + cache -------------------------------------------------
 
+    def _input_identity(self, run_id: str) -> tuple[str | None, str | None, str | None]:
+        """Immutable input identity: (x_npy_sha256, manifest_sha256, preprocessing_version)."""
+        rdir = self.runner.run_dir(run_id)
+        x_sha = None
+        x_path = rdir / "X.npy"
+        if x_path.is_file():
+            try:
+                x_sha = hashlib.sha256(x_path.read_bytes()).hexdigest()
+            except OSError as exc:
+                logger.warning("Failed to hash X.npy for run '%s': %s", run_id, exc)
+        mf_sha = None
+        pre_ver = None
+        mf_path = rdir / "run_manifest.json"
+        if mf_path.is_file():
+            try:
+                raw = mf_path.read_bytes()
+                mf_sha = hashlib.sha256(raw).hexdigest()
+                mf_data = json.loads(raw.decode("utf-8"))
+                if isinstance(mf_data, dict):
+                    pre_ver = mf_data.get("preprocessing_version")
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                logger.warning("Failed to read run_manifest.json for run '%s': %s", run_id, exc)
+        return (x_sha, mf_sha, pre_ver)
+
     def _cache_key(self, run_id: str) -> tuple:
-        return (run_id, self.runner.weights_sha256, self.runner.calibration_sha256)
+        x_sha, mf_sha, pre_ver = self._input_identity(run_id)
+        return (
+            run_id,
+            self.runner.weights_sha256,
+            self.runner.calibration_sha256,
+            x_sha,
+            mf_sha,
+            pre_ver,
+        )
 
     def get_result(self, run_id: str) -> InferenceResult:
         """Cached inference outputs for `run_id`, keyed by model & calibration hashes."""
@@ -193,15 +229,18 @@ class RunService:
         return sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "X.npy").exists())
 
     def _read_run_manifest(self, run_id: str) -> dict | None:
-        import json
-
         mf = self.runner.run_dir(run_id) / "run_manifest.json"
         if not mf.is_file():
             return None
         try:
-            return json.loads(mf.read_text(encoding="utf-8"))
-        except Exception:
+            data = json.loads(mf.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning("Malformed or unreadable run_manifest.json for run '%s': %s", run_id, exc)
             return None
+        if not isinstance(data, dict):
+            logger.warning("run_manifest.json for run '%s' must be a JSON object", run_id)
+            return None
+        return data
 
     def _parse_iso_utc(self, value: str | None) -> datetime | None:
         if not value:
@@ -209,7 +248,8 @@ class RunService:
         try:
             dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
             return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
-        except Exception:
+        except ValueError as exc:
+            logger.warning("Invalid init_time ISO timestamp '%s': %s", value, exc)
             return None
 
     def default_run_id(self) -> str:
@@ -227,11 +267,7 @@ class RunService:
             gfs_candidates.sort(key=lambda item: item[0], reverse=True)
             return gfs_candidates[0][1]
 
-        existing = self.known_run_ids()
-        if existing:
-            return existing[-1]
-
-        # Honest explicit synthetic demo fallback (never named '_real' or labeled GFS)
+        # Honest explicit synthetic demo fallback (never pick an arbitrary directory or fake GFS)
         run_id = "synthetic_demo_001"
         self.runner.ensure_inputs(run_id)
         return run_id

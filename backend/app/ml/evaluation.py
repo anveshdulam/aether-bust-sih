@@ -22,8 +22,8 @@ from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_s
 from app.constants import VAR_CODES
 
 DEFAULT_OPERATIONAL_THRESHOLDS = (0.20, 0.35, 0.50, 0.70)
-DEFAULT_PLATT_BOUNDS = ((0.05, 2.5), (-8.0, 2.0))
-WIDE_PLATT_BOUNDS = ((0.05, 6.0), (-12.0, 4.0))
+DEFAULT_PLATT_BOUNDS = ((0.05, 6.0), (-12.0, 4.0))
+WIDE_PLATT_BOUNDS = ((0.05, 10.0), (-16.0, 6.0))
 
 
 def _safe_brier_skill(brier: float, brier_ref: float) -> float | None:
@@ -527,3 +527,162 @@ def evaluate_threshold_sensitivity(
         sc = score_classification(yb, yp, train_climatology_rate=ref)
         rows.append({"threshold": float(thr), **sc})
     return rows
+
+
+def select_optimal_thresholds(
+    cal_probs: np.ndarray,
+    cal_labels: np.ndarray,
+    var_codes: tuple[str, ...] = VAR_CODES,
+    candidates: tuple[float, ...] = tuple(round(0.10 + 0.05 * i, 2) for i in range(14)),
+) -> dict[str, dict[str, Any]]:
+    """Choose per-variable alert thresholds strictly on the calibration split maximizing CSI."""
+    cp = np.asarray(cal_probs, dtype=np.float64)
+    cy = np.asarray(cal_labels, dtype=np.float64)
+    if cp.shape != cy.shape or cp.ndim != 5:
+        raise ValueError(f"Expected matching [N, T, V, H, W] arrays, got {cp.shape} and {cy.shape}")
+
+    out: dict[str, dict[str, Any]] = {}
+    for vi, vc in enumerate(var_codes):
+        yt = (cy[:, :, vi].ravel() > 0.5)
+        yp = np.clip(cp[:, :, vi].ravel(), 0.0, 1.0)
+        best_thr = 0.35
+        best_csi = -1.0
+        best_stats: dict[str, Any] = {}
+        for thr in candidates:
+            pp = yp >= float(thr)
+            tp = int((pp & yt).sum())
+            fp = int((pp & ~yt).sum())
+            fn = int((~pp & yt).sum())
+            denom = tp + fp + fn
+            csi = float(tp / denom) if denom > 0 else 0.0
+            if csi > best_csi:
+                best_csi = csi
+                best_thr = float(thr)
+                best_stats = {
+                    "threshold": best_thr,
+                    "csi": round(csi, 4),
+                    "precision": round(float(tp / max(tp + fp, 1)), 4),
+                    "pod_recall": round(float(tp / max(tp + fn, 1)), 4),
+                    "far": round(float(fp / max(tp + fp, 1)), 4),
+                    "selected_on": "calibration_split_max_csi",
+                }
+        out[vc] = best_stats
+    return out
+
+
+def fit_gefs_meta_blender(
+    cal_probs: np.ndarray,
+    cal_gefs: list[np.ndarray | None],
+    cal_labels: np.ndarray,
+    var_codes: tuple[str, ...] = VAR_CODES,
+    max_samples: int = 150_000,
+    seed: int = 42,
+) -> dict[str, dict[str, Any]]:
+    """Fit per-variable logistic meta-blender on `[logit(p_bust), gefs_spread, lead_day_norm]`.
+
+    Fit strictly on the dedicated calibration split. Variables without sufficient
+    finite GEFS spread coverage or positive labels are flagged `enabled: False`
+    so inference falls back seamlessly to calibrated BustNet alone.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    cp = np.asarray(cal_probs, dtype=np.float64)
+    cy = np.asarray(cal_labels, dtype=np.float64)
+    n_cyc, t_dim, v_dim, _, _ = cp.shape
+    lead_norm = np.linspace(0.1, 1.0, t_dim, dtype=np.float64).reshape(t_dim, 1, 1)
+    valid_idxs = [i for i, g in enumerate(cal_gefs) if g is not None]
+
+    blender: dict[str, dict[str, Any]] = {}
+    for vi, vc in enumerate(var_codes):
+        if not valid_idxs:
+            blender[vc] = {"enabled": False, "reason": "no_gefs_spread_in_calibration_split"}
+            continue
+        logits_l, spr_l, lead_l, y_l = [], [], [], []
+        for i in valid_idxs:
+            g = np.asarray(cal_gefs[i][:, vi], dtype=np.float64)
+            p = np.clip(cp[i, :, vi], 1e-6, 1.0 - 1e-6)
+            lg = np.log(p / (1.0 - p))
+            ld = np.broadcast_to(lead_norm, p.shape)
+            y = (cy[i, :, vi] > 0.5).astype(np.float64)
+            ok = np.isfinite(g) & np.isfinite(lg) & np.isfinite(y)
+            if ok.any():
+                logits_l.append(lg[ok].ravel())
+                spr_l.append(g[ok].ravel())
+                lead_l.append(ld[ok].ravel())
+                y_l.append(y[ok].ravel())
+        if not y_l:
+            blender[vc] = {"enabled": False, "reason": "no_finite_gefs_cells"}
+            continue
+
+        x_lg = np.concatenate(logits_l)
+        x_sp = np.concatenate(spr_l)
+        x_ld = np.concatenate(lead_l)
+        y_all = np.concatenate(y_l)
+
+        if np.std(x_sp) < 1e-8 or y_all.sum() < 10 or (y_all.size - y_all.sum()) < 10:
+            blender[vc] = {"enabled": False, "reason": "degenerate_spread_or_single_class"}
+            continue
+
+        rng = np.random.default_rng(seed + vi)
+        if y_all.size > max_samples:
+            sel = rng.choice(y_all.size, size=max_samples, replace=False)
+            x_lg, x_sp, x_ld, y_all = x_lg[sel], x_sp[sel], x_ld[sel], y_all[sel]
+
+        if y_all.sum() < 5 or (y_all.size - y_all.sum()) < 5:
+            blender[vc] = {"enabled": False, "reason": "insufficient_positives_after_sampling"}
+            continue
+
+        sp_mu = float(np.mean(x_sp))
+        sp_sd = float(max(np.std(x_sp), 1e-6))
+        X_mat = np.column_stack([x_lg, (x_sp - sp_mu) / sp_sd, x_ld])
+        lr = LogisticRegression(C=1.0, max_iter=300)
+        lr.fit(X_mat, y_all)
+        coef = lr.coef_[0]
+        blender[vc] = {
+            "enabled": True,
+            "w_logit_bust": round(float(coef[0]), 5),
+            "w_gefs_spread_z": round(float(coef[1]), 5),
+            "w_lead_norm": round(float(coef[2]), 5),
+            "intercept": round(float(lr.intercept_[0]), 5),
+            "spread_mean": round(sp_mu, 6),
+            "spread_std": round(sp_sd, 6),
+            "sample_count": int(y_all.size),
+        }
+    return blender
+
+
+def apply_gefs_meta_blender(
+    probs: np.ndarray,
+    gefs_list: list[np.ndarray | None],
+    blender: dict[str, dict[str, Any]],
+    var_codes: tuple[str, ...] = VAR_CODES,
+) -> np.ndarray:
+    """Apply fitted meta-blender with seamless BustNet-only fallback on missing GEFS cells."""
+    out = np.asarray(probs, dtype=np.float32).copy()
+    n_cyc, t_dim, v_dim, _, _ = out.shape
+    lead_norm = np.linspace(0.1, 1.0, t_dim, dtype=np.float64).reshape(t_dim, 1, 1)
+
+    for vi, vc in enumerate(var_codes):
+        cfg = blender.get(vc) or {}
+        if not cfg.get("enabled"):
+            continue
+        w_lg = float(cfg["w_logit_bust"])
+        w_sp = float(cfg["w_gefs_spread_z"])
+        w_ld = float(cfg["w_lead_norm"])
+        b0 = float(cfg["intercept"])
+        mu = float(cfg["spread_mean"])
+        sd = max(float(cfg["spread_std"]), 1e-6)
+        for i in range(n_cyc):
+            if gefs_list[i] is None:
+                continue
+            g = np.asarray(gefs_list[i][:, vi], dtype=np.float64)
+            ok = np.isfinite(g)
+            if not ok.any():
+                continue
+            p = np.clip(out[i, :, vi].astype(np.float64), 1e-6, 1.0 - 1e-6)
+            lg = np.log(p / (1.0 - p))
+            ld = np.broadcast_to(lead_norm, p.shape)
+            z = np.clip(w_lg * lg + w_sp * ((g - mu) / sd) + w_ld * ld + b0, -30.0, 30.0)
+            blended = (1.0 / (1.0 + np.exp(-z))).astype(np.float32)
+            out[i, :, vi] = np.where(ok, blended, out[i, :, vi])
+    return np.clip(out, 0.0, 1.0).astype(np.float32)

@@ -1,0 +1,6 @@
+# Development, testing, and research data-acquisition dependencies
+# (excluded from the production Docker runtime image)
+-r requirements.txt
+pytest==8.2.2
+pytest-asyncio==0.23.7
+cdsapi==0.7.7

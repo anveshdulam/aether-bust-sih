@@ -1,22 +1,27 @@
 {
   "schema_version": "1.0",
-  "release_id": "aether-bust-v3-real-focused",
+  "release_id": "aether-bust-v3.1-real-full-ablation-a",
   "status": "ACTIVE_VERIFIED_RELEASE",
   "architecture": "BustNet (U-Net + ConvLSTM + 8-head causal TemporalSelfAttention, 13,279,048 params)",
   "feature_schema_version": "c10_v1",
   "target_schema_version": "v4_gfs_era5_v1",
   "preprocessing_version": "v3.0",
   "cycle_hour": 12,
+  "corpus_mode": "full",
+  "alpha_cap": 0.96,
+  "z500_loss_weight": 0.25,
   "training_pipeline": "scripts/marimo_real_training.py",
-  "source_commit": "607dae9",
-  "splits": { "train": 229, "val": 36, "calibration": 32, "test": 64, "failed_rejected": 5 },
+  "source_commit": "6870a2d",
+  "splits": { "train": 478, "val": 74, "calibration": 35, "test": 335, "failed_rejected": 19 },
   "frozen_v2_archive": "remediation/v2_baseline/v2_manifest.json",
+  "frozen_v3_archive": "remediation/v3_release/manifest.json",
+  "ablation_b_archive": "remediation/v3_1_ablation_b/manifest.json",
   "binary_distribution": "Large .pt and .onnx files are excluded by .gitignore. Attach them to a versioned GitHub Release or place them locally in backend/app/ml/weights/ and run scripts/verify_model_artifacts.py.",
   "onnx_parity": {
-    "pytorch_cpu_median_ms": 877.3,
-    "onnx_rt_cpu_median_ms": 633.8,
-    "bust_max_abs_diff": 1.25e-06,
-    "error_max_abs_diff": 3.53e-05
+    "pytorch_cpu_median_ms": 843.4,
+    "onnx_rt_cpu_median_ms": 627.4,
+    "bust_max_abs_diff": 2.26e-06,
+    "error_max_abs_diff": 1.47e-04
   },
   "docker_paths": {
     "MODEL_WEIGHTS_PATH": "/app/app/ml/weights/bustnet_real_best.pt",
@@ -28,7 +33,7 @@
       "docker_path": "/app/app/ml/weights/bustnet_real_best.pt",
       "git_tracked": false,
       "size_bytes": 53144869,
-      "sha256": "a0af024a731f7e40e64d2fd90608a90250004d36e94fc5f8dbf8dc68f98f0ebb",
+      "sha256": "b4ab8919757e85f19f4478dd21d4402fa5cd899801cfb587eadb50d04ab911c3",
       "format": "bare torch state_dict (weights_only=True compatible)"
     },
     "bustnet.onnx": {
@@ -36,24 +41,24 @@
       "docker_path": "/app/app/ml/weights/bustnet.onnx",
       "git_tracked": false,
       "size_bytes": 53793432,
-      "sha256": "1003727515b87a25c7067e65bd63bb42ce43c37183ff979ecdff6a2f19964404",
+      "sha256": "ea87009be895564dd76dfd88a092f09c5006ea5adb0cf1f8c9152c4f216691b5",
       "format": "ONNX opset 17 graph (optional CPU runtime accelerator)"
     },
     "calibration.json": {
       "relative_path": "backend/app/ml/weights/calibration.json",
       "docker_path": "/app/app/ml/weights/calibration.json",
       "git_tracked": true,
-      "size_bytes": 1957,
-      "sha256": "a115598c01b2320c1fe532b71c9a6fef373f56e0a39cec15a7231b92607e1062",
-      "format": "stratified per-variable Platt scaling + convergence/wide-bound diagnostics"
+      "size_bytes": 3270,
+      "sha256": "d0ae57d3542dcb2026ae4625d8f317607d00de69725dcfc052fbf2a3da05666a",
+      "format": "wide-bound stratified per-variable Platt scaling (0 bound hits) + GEFS meta-blender + cal-split CSI thresholds"
     },
     "eval_2023_report.json": {
       "relative_path": "backend/app/ml/weights/eval_2023_report.json",
       "docker_path": "/app/app/ml/weights/eval_2023_report.json",
       "git_tracked": true,
-      "size_bytes": 17527,
-      "sha256": "b23f4f35e91d7fee5f3ad8146b4127265a5ed329a977389472ae9b2def4a084a",
-      "format": "held-out 2023 benchmark report (64 cycles, train-ref BSS, per-var ECE, regression, op metrics)"
+      "size_bytes": 33926,
+      "sha256": "381dd3c10bb2b1e35429243bca79ee807dbccd2479b6679a3519edae346f443e",
+      "format": "dual held-out 2023 benchmark report (335 continuous + 64 extreme-event subset, train-ref BSS, per-var ECE, lead-day, bootstrap CIs, regression, op metrics)"
     },
     "norm_stats.json": {
       "relative_path": "backend/app/ml/norm_stats.json",
@@ -64,18 +69,18 @@
       "format": "fixed per-channel MU/SIGMA normalization"
     },
     "train_history.json": {
-      "relative_path": "remediation/v3_release/train_history.json",
+      "relative_path": "remediation/v3_1_ablation_a/train_history.json",
       "git_tracked": true,
-      "size_bytes": 8082,
-      "sha256": "e36ccd7940c1fdab7433871455338c41d3c3ea09fde57348a80c82d24e773335",
-      "format": "complete 30-epoch V3 training log with SHA-256 and runtime metadata"
+      "size_bytes": 8184,
+      "sha256": "2e32b67c96ea2024b04bc59ea81e82f1d7f19c8b820070c857dae2feb2b82899",
+      "format": "complete 30-epoch V3.1 Ablation A training log with SHA-256 and runtime metadata"
     },
     "manifest.json": {
-      "relative_path": "remediation/v3_release/manifest.json",
+      "relative_path": "remediation/v3_1_ablation_a/manifest.json",
       "git_tracked": true,
-      "size_bytes": 30711,
-      "sha256": "34ca3cb7f410837466dd79d1f2dffc56cf96afad8502b86cd5d4e9ead8e4c3af",
-      "format": "4-way purged corpus manifest (361 ready cycles + 5 rejected S3/GRIB failures)"
+      "size_bytes": 77967,
+      "sha256": "a6a5db7ed5dff8e1e8ee4fb825e278769c7e88f92fbeba6977565a425c8bd666",
+      "format": "4-way purged full multi-year corpus manifest (922 ready cycles + 19 rejected S3/GRIB/precip-reset failures)"
     }
   }
 }

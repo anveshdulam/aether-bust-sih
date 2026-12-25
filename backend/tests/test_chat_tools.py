@@ -91,3 +91,15 @@ def test_provenance_uses_runtime_status_not_config_substring():
     assert "NOT loaded" in prov
     assert "BASELINE_MODE" in prov
     assert "Verified NOAA GFS cycle" in prov
+
+
+def test_tool_registry_matches_all_gemini_schemas():
+    from app.services import chat_tools
+
+    bust = np.zeros((T, V, H, W), dtype=np.float32)
+    err = np.zeros((T, V, H, W), dtype=np.float32)
+    agent = ChatAgent(_StubSvc(bust, err), client=None)
+    registry = chat_tools.build_tool_registry(agent, default_run_id="r1", default_day=1)
+    schema_names = {fn.__name__ for fn in chat_tools.ALL_TOOL_SCHEMAS}
+    assert set(registry.keys()) == schema_names
+    assert registry["set_day"]({"day": 4}) == {"_ui_action": "set_day", "params": {"day": 4}}

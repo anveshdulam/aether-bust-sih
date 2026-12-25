@@ -1,43 +1,37 @@
 <div align="center">
 
 # 🌩️ AETHER-BUST
-### **The "Co-Pilot" That Warns You When Weather Forecasts Are About To Be Wrong — And Shows You Why**
+### **Medium-Range NOAA GFS–ERA5 Forecast Discrepancy Estimator (India 0.25°)**
 
 ![Problem Statement](https://img.shields.io/badge/SIH26079-Ministry%20of%20Earth%20Sciences-0284c7?style=for-the-badge)
-![Model](https://img.shields.io/badge/BustNet%20V3-Trained%20on%20Real%20GFS%20%2B%20ERA5-10b981?style=for-the-badge)
-![ONNX](https://img.shields.io/badge/ONNX%20CPU-633.8ms%20%7C%201.25e--6%20Parity-6366f1?style=for-the-badge)
+![Model](https://img.shields.io/badge/BustNet%20V3.1-922%20Real%20GFS%20%2B%20ERA5%20Cycles-10b981?style=for-the-badge)
+![ONNX](https://img.shields.io/badge/ONNX%20CPU-627.4ms%20%7C%202.26e--6%20Parity-6366f1?style=for-the-badge)
 ![Docker](https://img.shields.io/badge/Docker%20Compose-Healthy%20%26%20Verified-0ea5e9?style=for-the-badge)
 ![Tests](https://img.shields.io/badge/Backend%20Tests-115%20Passing%20(venv)-22c55e?style=for-the-badge)
 
-[**📄 SIH Pitch Deck**](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) · [**📖 Full Architecture**](PROJECT_CONTEXT.md) · [**🧪 Model Card**](remediation/model_release/model_card.md) · [**🎯 Judge Q&A Guide**](remediation/sih_evidence/judge_qa_and_demo_guide.md)
+[**📄 SIH Pitch Deck**](AETHER-BUST_SIH2026_SMART_AUTOMATION.pdf) · [**📖 Architecture**](PROJECT_CONTEXT.md) · [**📈 Evaluation & CIs**](docs/evaluation.md) · [**🧪 Model Card**](remediation/model_release/model_card.md) · [**🎯 Judge Q&A**](remediation/sih_evidence/judge_qa_and_demo_guide.md)
 
 </div>
 
 ---
 
 ## ⚡ Quick Jump
-[Explain It Simply](#-the-30-second-explanation-no-phd-required) · [How It Works](#-how-aether-bust-works-end-to-end) · [Real Results](#-real-world-results-bustnet-v3) · [Run It in Docker](#-run-it-yourself-in-2-minutes) · [What's Real vs Planned](#-honest-capability-matrix) · [Judge Q&A](#-tough-questions-judges-ask) · [Remediation History](#-how-we-audited--bulletproofed-the-project-14-phases)
+[Overview](#-overview) · [Architecture](#-how-aether-bust-works-end-to-end) · [Results](#-real-world-results-bustnet-v31-ablation-a--active-verified-release) · [Setup](#-run-it-locally) · [Status Matrix](#-honest-capability-matrix) · [Judge Q&A](#-tough-questions-judges-ask) · [Remediation Log](#-remediation-history-phases-014--v31)
 
 ---
 
-## 🧠 The 30-Second Explanation (No PhD Required!)
+## 🧠 Overview
 
-> Imagine your favorite weather app says **"Light drizzle tomorrow, 28°C."**  
-> Now imagine a massive cyclone actually slams into the coast — **300 mm of rain, flooded streets, no warning.**  
-> Meteorologists call a huge weather-model mistake like that a **Forecast Bust**.
-
-**AETHER-BUST does NOT try to replace weather models like NOAA GFS or ECMWF.**  
-Instead, think of it like a **check-engine light sitting right next to the forecast**:
+AETHER-BUST estimates the probability and expected magnitude of large **NOAA GFS–ERA5 verification discrepancies** ("forecast busts") across India (`0.25°`, `128 × 128`) for lead days **1–10**. It does **not** replace numerical weather prediction models; it sits alongside GFS to help forecasters inspect where verification errors are more likely to occur.
 
 | Without AETHER-BUST | With AETHER-BUST |
 |---|---|
-| Disaster teams see one confident-looking map from GFS and hope it's right. | Teams see **where and when** GFS is likely to fail over the next **10 days** (`0%–100%` calibrated bust risk). |
-| When a forecast breaks, nobody knows how bad the error could be. | AETHER-BUST predicts **both** the *chance* of a bust **and** the *size* of the expected error (in °C, mm, m/s, gpm). |
-| AI feels like a scary "black box." | Click any risky spot on the map → **Explainable AI (XAI)** highlights which weather inputs made the model flag that spot. |
-| Operators waste time pulling raw GRIB files manually. | One-click **SYNC** (and 6-hour auto-sync) pulls live **10-day NOAA GFS** forecasts straight off AWS S3 into the console. |
+| Forecasters inspect a single deterministic GFS forecast field. | View calibrated `0%–100%` GFS–ERA5 discrepancy probabilities across Days 1–10. |
+| No direct estimate of expected discrepancy size. | Outputs both bust probability and expected error magnitude (`K`, `mm`, `m/s`, `gpm`). |
+| Model predictions lack diagnostic context. | Click any grid cell to inspect **model-input attribution** (Grad-CAM / Integrated Gradients — sensitivity, not physical causation). |
+| Pulling GRIB2 cycles manually is repetitive. | TopBar **SYNC** (and optional 6h auto-sync) fetches `12Z` NOAA GFS cycles from AWS S3. |
 
-**Why this matters for SIH26079 (MoES):**  
-Knowing *when not to trust the forecast* saves lives, buys early warning time for evacuations, and helps forecasters switch to radar, satellite, and nowcasting **before** a disaster hits.
+**Intended SIH26079 (MoES) application:** Providing an interpretable discrepancy-risk layer is *intended* to support forecaster situational awareness and help prioritize radar/satellite/nowcasting attention. Official NDMA/IMD emergency dispatch and real-world operational impact have **not** yet been demonstrated.
 
 ---
 
@@ -55,8 +49,8 @@ flowchart LR
     A["☁️ NOAA AWS S3\nLive 10-Day GFS (12Z)\n+ GEFS Spread"] --> B["🛡️ Strict Data Guard\nbinary eccodes stepRange\nexplicit units · no zero-fill"]
     C["🌍 Google Cloud\nARCO-ERA5 Reanalysis\n(Training Truth Ref.)"] --> B
     B --> D["🧠 BustNet V3 (13.3M params)\nU-Net + ConvLSTM\n+ 8-Head Causal Attention"]
-    D --> E["📏 Stratified Platt Calibration\n(32-cycle calibration split)\n+ Safe SHA-256 Loading"]
-    E --> F["⚡ ONNX Runtime CPU\n633.8 ms / 10-day run\n(1.25e-6 max diff)"]
+    D --> E["📏 Wide Platt Calibration\n(35-cycle split · 0 bound hits)\n+ GEFS Meta-Blender & SHA-256"]
+    E --> F["⚡ ONNX Runtime CPU\n627.4 ms / 10-day run\n(2.26e-6 max diff)"]
     F --> G["🖥️ FastAPI + MongoDB\nReact 18 + Deck.gl Console\nLive/Stale GFS · Draft CAP XML"]
     F --> H["🔍 Explainable AI + Analyst\nCaptum IG (8 steps) + Grad-CAM\nGrounded Gemini SSE Chat"]
 ```
@@ -92,74 +86,70 @@ We intentionally kept a physics-appropriate spatiotemporal neural architecture i
 
 ---
 
-## 📊 Real-World Results (BustNet V3 — Active Verified Release)
+## 📊 Real-World Results (BustNet V3.1 Ablation A — Active Verified Release)
 
-Trained **from scratch on real NOAA GFSv16 + GEFS + ARCO-ERA5 data** on an `NVIDIA RTX PRO 6000 Blackwell` (`Cloud Molab`, commit `607dae9`, `torch 2.11.0+cu130`, `bfloat16`, **30 epochs in `346.7s`**, `0` errors).
+Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA5 corpus (`2021-04` to `2023-12`)** on an `NVIDIA RTX PRO 6000 Blackwell` (`Cloud Molab`, commit `6870a2d`, `torch 2.11.0+cu130`, `bfloat16`, **30 epochs in `758.1s`**, Best Macro Val PR-AUC **`0.4345`** at Ep 24 — **`+0.0616` over V3's `0.3729`**).
 
-### Leakage-Free 4-Way Purged Splits (`remediation/v3_release/manifest.json`)
-- **Train:** `229` cycles (`2021-04`–`2022-07`, incl. Winter Western Disturbances)
-- **Validation (early stopping):** `36` cycles
-- **Calibration (Platt scaling ONLY):** `32` cycles
-- **Held-Out Test (2023 ONLY — never touched during training or calibration):** **`64` cycles** (includes Cyclones **Mocha**, **Biparjoy**, **Michaung**, and **Peak Monsoon July 2023**)
-- **Rejected honestly:** **`5`** cycles failed due to transient NOAA S3/DNS errors or a truncated GRIB file — **zero silent zero-fills!**
+### Leakage-Free 4-Way Purged Splits (`remediation/v3_1_ablation_a/manifest.json`)
+- **Train:** `478` cycles (`2021-04`–`2022H1`)
+- **Validation (early stopping):** `74` cycles (`2022H2`)
+- **Calibration (wide Platt + GEFS meta-blender + CSI thresholds):** `35` cycles
+- **Held-Out Test (2023 ONLY — never touched during training or calibration):** **`335` continuous year-round cycles** (plus the `64`-cycle extreme-event subset including Cyclones **Mocha**, **Biparjoy**, **Michaung**, and **Peak Monsoon July 2023**)
+- **Rejected honestly:** **`19`** cycles failed due to NOAA S3/GRIB errors or real precipitation-reset corruption — **zero silent zero-fills!**
 
-### Held-Out 2023 Benchmark (64 Cycles, Fixed Train-Reference BSS)
-*(Why not "accuracy"? Because rare events like `z500` busts happen only `1.46%` of the time — a dumb model saying "no bust ever" gets 98.5% accuracy while catching zero disasters. We report **PR-AUC**, **AUROC**, **Brier Skill Score**, and **ECE** instead.)*
+### Held-Out 2023 Continuous Year-Round Benchmark (`335` cycles, Fixed Train-Ref BSS)
+*(Why not "accuracy"? Because rare events like `z500` busts happen only `0.94%` of the time — a dumb model saying "no bust ever" gets 99.1% accuracy while catching zero disasters. We report **PR-AUC**, **AUROC**, **Brier Skill Score**, and **ECE** instead.)*
 
-| Variable | BustNet V3 PR-AUC | Frozen V2 PR-AUC | GEFS Spread PR-AUC | V3 AUROC | V3 Brier | V3 BSS (train-ref) | Per-Var ECE |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **`t2m`** (> 3 K, rate `22.8%`) | **`0.5305`** | `0.5320` | `0.3996` | **`0.8279`** | `0.1361` | **`+0.2275`** | `0.0409` |
-| **`tp`** (> 20 mm/24h, rate `5.6%`) | **`0.4989`** | `0.5014` | `0.2775` | **`0.8966`** | `0.0389` | **`+0.2687`** | `0.0166` |
-| **`ws850`** (> 5 m/s, rate `11.2%`) | **`0.3920`** | `0.3697` | `0.1115` | `0.7942` | `0.0869` | **`+0.1247`** | `0.0373` |
-| **`z500`** (> 60 gpm, rate `1.5%`) | `0.0976` | `0.1427` | **`0.3028`** | **`0.8309`** | `0.0142` | **`+0.0185`** | `0.0057` |
+| Variable | Standalone Cal. PR-AUC | **Hybrid (BustNet + GEFS)** PR-AUC | GEFS Spread PR-AUC | Cal. AUROC | Cal. / Hyb. BSS (train-ref) | Per-Var ECE |
+|---|---:|---:|---:|---:|---:|---:|
+| **`t2m`** (> 3 K) | `0.5845` | **`0.5848`** | `0.3953` | `0.8436` | `+0.2676` / **`+0.2683`** | `0.0260` |
+| **`tp`** (> 20 mm/24h) | **`0.5030`** | `0.5020` | `0.2292` | **`0.9159`** | **`+0.3023`** / `+0.3008` | **`0.0042`** |
+| **`ws850`** (> 5 m/s) | **`0.3760`** | `0.3760` *(BustNet-only)* | *(no GEFS row)* | `0.8376` | **`+0.1614`** | `0.0232` |
+| **`z500`** (> 60 gpm) | `0.0895` | **`0.2269`** | `0.2165` | `0.8521` | `-0.0318` / **`+0.0647`** | **`0.0028`** |
 
-> **Key Takeaway:** Under strict zero-leakage validation & binary `eccodes` `stepRange` checks, **V3 proves our rainfall skill (`tp PR-AUC 0.4989`, `AUROC 0.8966`) is real**, beats V2 on **`ws850` PR-AUC (`+0.0223`)**, **`t2m`/`tp`/`z500` AUROC**, and **`z500` BSS (`5.6×` higher)** — while honestly showing **GEFS ensemble spread still beats BustNet on rare `z500` planetary-wave busts**.
+*64-event 2023 subset (direct vs V3): `t2m` `0.5305 → 0.5713` (Hyb `0.5717`) · `tp` `0.4989 → 0.5319` (Hyb `0.5350`) · `ws850` `0.3920 → 0.3967` · `z500` `0.0976 → 0.1514` (**Hyb `0.3262`**, beats GEFS `0.3052`!). Pooled ECE (diagnostic only): **`0.0103`** (`0` Platt bound hits).*
+
+> **Honest Takeaway & Controlled Ablation (`A` vs `B`):** We also ran **Ablation B** (`930` cycles, `alpha_cap=0.992`, `z500_w=0.45`, archived in `remediation/v3_1_ablation_b/`), which flipped standalone continuous `z500` BSS positive (`+0.0197`, Hybrid `0.2409 / +0.0871`, 3× GEFS) — **but** a noisy `z500` spike on 74 val cycles froze Epoch 18 early, lowering `t2m`/`tp`/`ws850`. We promoted **Ablation A** (`Best Fit`, Ep 24) because it wins **3 of 4 variables**, **Macro year-round PR-AUC (`0.4224` vs `0.4115` Hybrid)**, **all 4 2023 cyclone/monsoon case studies**, and `t2m`/`tp`/`ws850` MAE/RMSE.
 
 <details>
-<summary><b>📈 Click to expand: Training Curve, Error Magnitude, Case Studies & ONNX Speed</b></summary>
+<summary><b>📈 Click to expand: Error Magnitude, Case Studies, Operational Alerts & ONNX Speed (V3.1 Ablation A)</b></summary>
 
-#### 1. Training Curve (`remediation/v3_release/train_history.json` — all 30 epochs tracked)
-| Epoch | Train Loss | Val Loss | Macro Val PR-AUC | `t2m` | `tp` | `z500` | `ws850` | Val Brier |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | `0.8060` | `0.7619` | `0.1073` | `0.2262` | `0.0624` | `0.0016` | `0.1390` | `0.2584` |
-| 10 | `0.5987` | `0.5591` | `0.3350` | `0.5676` | `0.4826` | `0.0063` | `0.2835` | `0.1954` |
-| **22 (Best)** | **`0.5051`** | **`0.4899`** | **`0.3729`** | **`0.5964`** | **`0.5061`** | **`0.0214`** | **`0.3677`** | **`0.1808`** |
-| 30 | `0.4829` | `0.4860` | `0.3684` | `0.5928` | `0.5078` | `0.0216` | `0.3513` | `0.1780` |
-
-#### 2. Error-Magnitude Regression Head (`Ye_hat` vs `|GFS − ERA5|`)
+#### 1. Error-Magnitude Regression Head (`Ye_hat` vs `|GFS − ERA5|`, 335 Continuous Cycles)
 | Variable | MAE | RMSE | Bias (`pred − true`) |
 |---|---:|---:|---:|
-| `t2m` (K) | `1.3603` | `1.8608` | `+0.6820` |
-| `tp` (mm/24h) | `4.3962` | `10.8668` | `-1.8245` |
-| `z500` (gpm) | `10.1015` | `16.3253` | `-9.5070` |
-| `ws850` (m/s) | `1.7701` | `2.4346` | `+0.3715` |
+| `t2m` (K) | `1.4359` | `1.9194` | `+0.9113` |
+| `tp` (mm/24h) | `4.2750` | **`8.4369`** | `+1.5262` |
+| `z500` (gpm) | `8.6741` | `13.8092` | `-6.2360` |
+| `ws850` (m/s) | `2.1222` | `2.7012` | `+1.5321` |
 
-#### 3. 2023 Indian Extreme Weather Case Studies
-| Event | Cycles | Observed Bust Rate | BustNet V3 PR-AUC | Brier |
-|---|---:|---:|---:|---:|
-| **Cyclone Mocha (May 2023)** | 11 | `10.55%` | `0.5208` | `0.0668` |
-| **Monsoon Peak (Jul 2023)** | 21 | `11.16%` | `0.5030` | `0.0749` |
-| **Cyclone Michaung (Dec 2023)** | 9 | `8.26%` | `0.4824` | `0.0535` |
-| **Cyclone Biparjoy (Jun 2023)** | 12 | `11.35%` | `0.4704` | `0.0769` |
+#### 2. 2023 Indian Extreme Weather Case Studies (Ablation A vs V3)
+| Event | Cycles | Observed Bust Rate | **V3.1-A PR-AUC** | V3 PR-AUC | V3.1-A Brier |
+|---|---:|---:|---:|---:|---:|
+| **Cyclone Mocha (May 2023)** | 10 | `10.51%` | **`0.5674`** | `0.5208` | `0.0635` |
+| **Monsoon Peak (Jul 2023)** | 21 | `11.16%` | **`0.5313`** | `0.5030` | `0.0720` |
+| **Cyclone Biparjoy (Jun 2023)** | 12 | `11.35%` | **`0.5072`** | `0.4704` | `0.0737` |
+| **Cyclone Michaung (Dec 2023)** | 9 | `8.26%` | **`0.5034`** | `0.4824` | `0.0530` |
 
-#### 4. CPU Deployment Speed & ONNX Parity (`bustnet.onnx`, `53.79 MB`)
-- **PyTorch CPU median:** `877.3 ms` per 10-day forecast
-- **ONNX Runtime CPU median:** **`633.8 ms`** (`27.8%` faster on plain CPU!)
-- **Exact parity max `|diff|`:** `bust = 1.25e-06`, `error = 3.53e-05`
+#### 3. CPU Deployment Speed & ONNX Parity (`bustnet.onnx`, `53.79 MB`)
+- **PyTorch CPU median:** `843.4 ms` per 10-day forecast
+- **ONNX Runtime CPU median:** **`627.4 ms`** (`25.6%` faster on plain CPU!)
+- **Exact parity max `|diff|`:** `bust = 2.26e-06`, `error = 1.47e-04`
 
-#### 5. Operational Decision Metrics at `p ≥ 0.50`
-| Variable | Precision | POD / Recall | False-Alarm Ratio (FAR) | CSI |
-|---|---:|---:|---:|---:|
-| `t2m` | `59.22%` | `27.74%` | `40.78%` | `0.2329` |
-| `tp` | `72.00%` | `21.18%` | `28.00%` | `0.1957` |
-| `ws850` | `80.62%` | `3.26%` | `19.38%` | `0.0324` |
-| `z500` | `0.00%` | `0.00%` | `0.00%` | `0.0000` |
+#### 4. Operational Alert Metrics (Cal-Split Max-CSI Thresholds, 335 Continuous Cycles)
+| Variable | Rec. Threshold | Precision | POD / Recall | CSI | High-Conf `@0.70` Prec / POD |
+|---|---:|---:|---:|---:|---:|
+| `t2m` | `0.30` | `53.53%` | `78.49%` | `0.4668` | **`76.37%`** / `11.73%` |
+| `tp` | `0.20` | `49.84%` | `51.30%` | `0.3383` | **`87.69%`** / `14.65%` |
+| `ws850` | `0.15` | `30.78%` | `51.43%` | `0.2384` | `63.89%` / `2.15%` |
+| `z500` | `0.10` | `26.56%` | `16.23%` | `0.1120` | `22.16%` / `2.08%` |
 
 </details>
 
 ---
 
-## 🚀 Run It Yourself in 2 Minutes
+## 🚀 Run It Locally
+
+> **Binary weights notice:** Large `.pt` and `.onnx` files are excluded from Git via `.gitignore`. Place the verified V3.1 Ablation A artifacts in `backend/app/ml/weights/` (see [artifact_manifest.json](remediation/model_release/artifact_manifest.json) and the GitHub Releases page once published) before running `docker compose up`. Without weights, the stack intentionally starts in `BASELINE_MODE` (`Model Unavailable`).
 
 **Prerequisites:** Docker Desktop (`>= 24`), ~8 GB RAM, free ports `5173`, `8000`, `27017`.
 
@@ -169,7 +159,7 @@ git clone https://github.com/anveshdulam/aether-bust-sih.git
 cd aether-bust-sih
 cp .env.example .env
 
-# 2. Place BustNet V3 binary weights in backend/app/ml/weights/ (gitignored) & verify hashes:
+# 2. Verify placed BustNet V3.1 Ablation A weights & hashes (backend/app/ml/weights/)
 python scripts/verify_model_artifacts.py
 
 # 3. Start localhost-bound Docker stack (MongoDB + FastAPI + React/Nginx)
@@ -181,9 +171,9 @@ curl.exe -sS http://127.0.0.1:8000/health
 
 Open **http://127.0.0.1:5173**!
 
-**What to try in the live dashboard (2-minute tour):**
+**What to try in the console:**
 1. Check the **TopBar badge** → `GFS · Live` (or `GFS · Stale (>36h)` / `Demo (synthetic)` / `Model Unavailable`). Hover it to see exact UTC init time, SHA-256 prefix, model lifecycle, and Platt calibration status.
-2. Click **`SYNC`** in the TopBar to pull the newest `12Z` 10-day NOAA GFS cycle directly from AWS S3 (`gfs_20261223_12z` synced in ~48 seconds!).
+2. Click **`SYNC`** in the TopBar to pull the newest `12Z` 10-day NOAA GFS cycle directly from AWS S3 *(historical example: cycle `gfs_20261223_12z` synced in ~48 seconds on Dec 23, 2026; considered stale after 36h)*.
 3. Select **Bust Probability**, drag the **Day 1–10 scrubber**, and switch between **Dark Radar** and **Daylight Chart** themes.
 4. Click any flagged hotspot → inspect **XAI Attribution** (Grad-CAM heatmap + Integrated Gradients bar chart — gated strictly to verified trained checkpoints).
 5. Open **Analyst** (top right) → ask *"Compare Day 1 vs Day 5 bust risk"* or *"What are the region stats over the Bay of Bengal?"* (computed directly from real BustNet arrays!).
@@ -232,22 +222,25 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 | **Strict GFS / GEFS / ERA5 validation layer** | Implemented | `backend/app/data/` (binary `eccodes` `stepRange`, explicit units, no zero-fill, `tp_6h_spread`) |
 | **4-way purged splits & atomic versioned cache** | Implemented | `backend/app/data/dataset_integrity.py` (`train/val/calibration/test`, `>=10d` purge) |
 | **Canonical feature & target schemas** | Implemented | `feature_schema.json` (`c10_v1`), `target_schema.json` (`v4_gfs_era5_v1`) |
-| **BustNet V3 real-data training & eval** | **Implemented & Verified** | `remediation/v3_release/{train_history.json,manifest.json}`, `7/7` SHA-256 verified |
-| **ONNX Runtime CPU acceleration** | **Implemented & Verified** | `633.8 ms` median, `bust max |diff| = 1.25e-06`, `error = 3.53e-05` |
+| **BustNet V3.1 Ablation A (full corpus, promoted)** | **Implemented & Verified** | `remediation/v3_1_ablation_a/` (`922` ready cycles, `0` Platt bound hits, `7/7` SHA-256 verified) |
+| **BustNet V3.1 Ablation B (`z500` focal/weight study)** | Archived Ablation | `remediation/v3_1_ablation_b/` (`930` cycles, flipped standalone `z500` BSS positive) |
+| **ONNX Runtime CPU acceleration** | **Implemented & Verified** | `627.4 ms` median, `bust max |diff| = 2.26e-06`, `error = 1.47e-04` |
 | **Live Docker Compose stack (`127.0.0.1`)** | **Implemented & Verified** | `aether_mongo` + `aether_backend` (`healthy`, `TRAINED_READY`) + `aether_frontend` (`HTTP 200`) |
 | **Explainability (Grad-CAM + Integrated Gradients)** | Implemented | Verified-checkpoint gate (HTTP `503` otherwise), CPU/CUDA device-safe, `API_IG_STEPS=8` |
 | **Chatbot & AI Analyst** | Implemented | Real-array `compare_days`, full `region_stats`, `0.15` XAI gate, runtime provenance |
 | **Automated tests & GitHub Actions CI** | Implemented | `.github/workflows/ci.yml`, `backend/.venv` (`110 + 17/17` verified after `pandas<3` pin), Vitest `3/3`, Vite build |
-| **Live NOAA S3 GFS auto-sync (`12Z`)** | **Implemented & Verified** | Auto-synced `gfs_20261223_12z` (`mean_conf 92.05%`) inside Docker |
+| **Live NOAA S3 GFS auto-sync (`12Z`)** | **Implemented & Verified** | Verified historical sync `gfs_20261223_12z` on Dec 23, 2026 (`no_bust_score` avg `92.05%`; complement of weighted risk, not epistemic uncertainty) |
 | **Frozen V2 baseline archive** | Archived | `remediation/v2_baseline/` & `.tools/v2_frozen_baseline/` |
 | **Binary `.pt`/`.onnx` hosting in Git** | Local / Release Only | Excluded via `.gitignore` (verify with `scripts/verify_model_artifacts.py`) |
-| **BustNet V3.1 fine-tuning (`full` corpus / `z500` / wide Platt)** | Planned | Ready to start on Cloud Molab GPU (`941` cycles) |
+| **Live GEFS hybrid runtime blending & `z500` specialist** | Planned | Offline GEFS meta-blender verified in V3.1 eval; runtime backend runs standalone BustNet |
 | **ECMWF operational integration / global grid** | Planned | Currently NOAA GFS `12Z`, India `0.25°` (`128×128`) |
 | **Official NDMA / IMD warning dispatch** | Not Demonstrated | Exports draft OASIS CAP-v1.2 XML for human forecaster review only |
 
 ---
 
-## 🛠️ How We Audited & Bulletproofed the Project (14 Phases)
+## 🛠️ Remediation History (Phases 0–14 + V3.1)
+
+*(The earlier synthetic prototype log is archived at [docs/history/legacy_prototype_phase_log.md](docs/history/legacy_prototype_phase_log.md).)*
 
 <details>
 <summary><b>Click to expand: Every scientific, ML & security fix from Phases 0–14 + Live Docker</b></summary>
@@ -306,7 +299,8 @@ The backend **refuses to fake AI output**. It sets `model_lifecycle = BASELINE_M
 ---
 
 ## ⚠️ Known Limitations (Honest Scope)
-- **Platt Upper-Bound Hits:** On the 32-cycle calibration split, `t2m` (`wide=2.5273`), `tp` (`2.5773`), and `ws850` (`2.9925`) hit `a=2.5` (all converged `PGTOL`); `z500` (`a=2.1777`) stayed interior.
+- **Standalone `z500` vs Hybrid:** Standalone BustNet V3.1-A `z500` (`PR-AUC 0.0895`, `BSS -0.0318` continuous) trails GEFS Spread Logistic (`0.2165`, `+0.0268`). The **offline GEFS + lead-day meta-blender** beats GEFS (`0.2269 / +0.0647` continuous; `0.3262` on 64-event), while Ablation B reached `0.2409 / +0.0871` (`3×` GEFS). Runtime backend blending is planned next.
+- **Regression Metrics:** Reports `MAE`, `RMSE`, and `Bias`; Pearson/Spearman correlation and bust-only breakdowns are planned. `ws850` MAE (`2.12 m/s`) is `42%` of its `5 m/s` threshold.
 - **`z500_anom` Semantics & Cycle Hour:** `z500_anom` is currently a fixed offset (`z500 − 5820.0`, semantic name `z500_offset_5820`), not a seasonal day-of-year anomaly. Training uses `12Z` cycles only (`RESTRICT_TO_TRAINED_CYCLE_HOUR=true`).
 - **Time & Spatial Resolution:** Ten daily lead steps over India `0.25°` (`128 × 128`) grid; sub-daily convective bursts and Survey of India district polygon boundaries are future upgrades.
 - **Note on Repo Cleanup:** Legacy synthetic training/smoke scripts were removed from Git tracking (kept safely on disk if needed locally); only `backend/data/generator.py` remains tracked because `inference.py` and `pytest` fixtures import it directly.

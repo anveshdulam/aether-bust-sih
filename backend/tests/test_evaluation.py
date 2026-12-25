@@ -122,8 +122,24 @@ def test_platt_calibration_reproducible_stratified_and_detects_bound_hit():
         cp[:, :, vi] = p
         cy[:, :, vi] = (rng.uniform(0.0, 1.0, size=(n, t, h, w)) < p).astype(np.float32)
 
-    p1, d1 = fit_platt_calibration(cp, cy, max_samples=500, seed=42, run_wide_sensitivity=True)
-    p2, d2 = fit_platt_calibration(cp, cy, max_samples=500, seed=42, run_wide_sensitivity=True)
+    p1, d1 = fit_platt_calibration(
+        cp,
+        cy,
+        bounds=((0.05, 2.5), (-8.0, 2.0)),
+        wide_bounds=((0.05, 6.0), (-12.0, 4.0)),
+        max_samples=500,
+        seed=42,
+        run_wide_sensitivity=True,
+    )
+    p2, d2 = fit_platt_calibration(
+        cp,
+        cy,
+        bounds=((0.05, 2.5), (-8.0, 2.0)),
+        wide_bounds=((0.05, 6.0), (-12.0, 4.0)),
+        max_samples=500,
+        seed=42,
+        run_wide_sensitivity=True,
+    )
     assert p1 == p2
     assert d1["sampling"] == "stratified_by_cycle_and_lead_day"
     assert d1["variables"]["t2m"]["a_hit_upper_bound"] is True

@@ -62,10 +62,19 @@ def test_deaccumulate_daily_precip_equivalence_and_guards():
     out = deaccumulate_daily_precip(cum)
     np.testing.assert_allclose(out, daily_true, atol=1e-4)
 
-    # Tiny rounding noise (-0.05 mm) clamped safely to 0
+    # Tiny rounding noise (-0.05 mm) clamped safely to 0 on Day 0 and later days
     cum_noisy = cum.copy()
+    cum_noisy[0, 0, 0] = -0.05
     cum_noisy[2, 0, 0] = cum_noisy[1, 0, 0] - 0.05
-    assert deaccumulate_daily_precip(cum_noisy)[2, 0, 0] == 0.0
+    noisy_out = deaccumulate_daily_precip(cum_noisy)
+    assert noisy_out[0, 0, 0] == 0.0
+    assert noisy_out[2, 0, 0] == 0.0
+
+    # Intermediate negative Day 0 value between -max_reset_mm and -tol_mm rejected consistently
+    cum_day0_bad = cum.copy()
+    cum_day0_bad[0, 1, 2] = -0.5
+    with pytest.raises(PrecipitationValidationError, match="tolerance"):
+        deaccumulate_daily_precip(cum_day0_bad)
 
     # Large negative reset rejected loudly
     cum_reset = cum.copy()
