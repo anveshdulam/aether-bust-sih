@@ -20,7 +20,7 @@
 
 *Macro 335-day: Calibrated PR-AUC **`0.3882`** / BSS **`+0.1749`**; Hybrid PR-AUC **`0.4224`** / BSS **`+0.1988`**. Pooled ECE (diagnostic only): **`0.0103`** (`0` Platt bound hits).*
 
-### B. Focused Extreme-Event 2023 Subset (`64` cycles, direct comparison vs V3)
+### B. `64`-Cycle Focused Extreme-Weather Subset (Direct Comparison vs V3)
 | Variable | V3 Cal. PR-AUC | V3.1-A Cal. PR-AUC | **V3.1-A Hybrid PR-AUC** | GEFS Spread PR-AUC |
 |---|---:|---:|---:|---:|
 | `t2m` (> 3 K) | `0.5305` | `0.5713` | **`0.5717`** | `0.3981` |
@@ -28,8 +28,8 @@
 | `ws850` (> 5 m/s) | `0.3920` | **`0.3967`** | `0.3967` | *(no GEFS row)* |
 | `z500` (> 60 gpm) | `0.0976` | `0.1514` | **`0.3262`** | `0.3052` |
 
-## Why Ablation A Was Promoted Over Ablation B (`remediation/v3_1_ablation_b/`)
-Controlled ablation compared `alpha_cap=0.96, z500_w=0.25` (**A**, `922` cycles) vs `alpha_cap=0.992, z500_w=0.45` (**B**, `930` cycles):
+## Why Recipe A Was Promoted Over Recipe B (`remediation/v3_1_ablation_b/`)
+V3.1 training-recipe comparison between `alpha_cap=0.96, z500_w=0.25` (**A**, `478/74/35/335` = `922` cycles) and `alpha_cap=0.992, z500_w=0.45` (**B**, `485/74/35/336` = `930` cycles) — note that multiple hyperparameters and accepted cycle counts differed, and candidate selection between A and B used 2023 evaluation comparisons:
 - **A = Best Fit (promoted):** Smooth convergence (`train 0.3417` vs `val 0.3967`, gap `+0.055` at Ep 24; Val `0.4345` → 64-ev Test `0.4128` `[-0.022]`). Wins **3 of 4 variables** (`t2m`, `tp`, `ws850`), **year-round Macro PR-AUC (`0.4224` vs `0.4115` Hybrid)**, **Macro BSS (`+0.1988` vs `+0.1932`)**, **all 4 2023 extreme-weather case studies** (Mocha `0.5674`, Biparjoy `0.5072`, Monsoon Peak `0.5313`, Michaung `0.5034`), and `t2m`/`tp`/`ws850` regression MAE/RMSE.
 - **B = Archived `z500` Ablation:** Flipped standalone continuous `z500` BSS positive (`-0.0318 → +0.0197`, Hybrid `0.2409 / +0.0871`, 3× GEFS) and reduced pooled ECE (`0.0091`). However, a noisy `z500` spike on 74 val cycles (`Ep 15: 0.162 → Ep 18: 0.332 → Ep 24: 0.134`) froze checkpoint selection at Epoch 18 (9 epochs before min val loss at Ep 27), leaving `t2m`/`tp`/`ws850` slightly under-trained (`Val→336-day` `z500` drop `-0.218`).
 

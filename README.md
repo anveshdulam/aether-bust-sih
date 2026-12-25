@@ -46,13 +46,18 @@ AETHER-BUST estimates the probability and expected magnitude of large **NOAA GFS
 
 ```mermaid
 flowchart LR
-    A["☁️ NOAA AWS S3\nLive 10-Day GFS (12Z)\n+ GEFS Spread"] --> B["🛡️ Strict Data Guard\nbinary eccodes stepRange\nexplicit units · no zero-fill"]
-    C["🌍 Google Cloud\nARCO-ERA5 Reanalysis\n(Training Truth Ref.)"] --> B
-    B --> D["🧠 BustNet V3 (13.3M params)\nU-Net + ConvLSTM\n+ 8-Head Causal Attention"]
-    D --> E["📏 Wide Platt Calibration\n(35-cycle split · 0 bound hits)\n+ GEFS Meta-Blender & SHA-256"]
-    E --> F["⚡ ONNX Runtime CPU\n627.4 ms / 10-day run\n(2.26e-6 max diff)"]
-    F --> G["🖥️ FastAPI + MongoDB\nReact 18 + Deck.gl Console\nLive/Stale GFS · Draft CAP XML"]
-    F --> H["🔍 Explainable AI + Analyst\nCaptum IG (8 steps) + Grad-CAM\nGrounded Gemini SSE Chat"]
+    subgraph LIVE["Live Operational Demo Path (Deployed)"]
+        A["NOAA AWS S3\nLive 10-Day GFS (12Z)"] --> B["Strict Data Guard\nbinary eccodes stepRange\nexplicit units · no zero-fill"]
+        B --> D["BustNet V3.1-A (13.3M)\nU-Net + ConvLSTM\n+ 8-Head Causal Attention"]
+        D --> E["Wide Platt Calibration\n(35-cycle split · 0 bound hits)\n+ SHA-256 Verification"]
+        E --> F["ONNX Runtime CPU\n627.4 ms / 10-day run\n(2.26e-6 max diff)"]
+        F --> G["FastAPI + MongoDB\nReact 18 + Deck.gl Console\nLive/Stale GFS · Draft CAP XML"]
+        F --> H["XAI + Grounded Analyst\nCaptum IG (8 steps) + Grad-CAM\nUnified chat_tools Registry"]
+    end
+
+    subgraph OFFLINE["Offline Research Evaluation Only"]
+        C["Google Cloud ARCO-ERA5\n& NOAA GEFS Spread"] --> M["Offline GEFS + Lead-Day\nMeta-Blender & Dual 2023 Eval\n(not yet in live backend)"]
+    end
 ```
 
 <details>
@@ -86,7 +91,7 @@ We intentionally kept a physics-appropriate spatiotemporal neural architecture i
 
 ---
 
-## 📊 Real-World Results (BustNet V3.1 Ablation A — Active Verified Release)
+## 📊 Historical Held-Out Evaluation — 2023 (BustNet V3.1-A — Active Verified Release)
 
 Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA5 corpus (`2021-04` to `2023-12`)** on an `NVIDIA RTX PRO 6000 Blackwell` (`Cloud Molab`, commit `6870a2d`, `torch 2.11.0+cu130`, `bfloat16`, **30 epochs in `758.1s`**, Best Macro Val PR-AUC **`0.4345`** at Ep 24 — **`+0.0616` over V3's `0.3729`**).
 
@@ -94,7 +99,7 @@ Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA
 - **Train:** `478` cycles (`2021-04`–`2022H1`)
 - **Validation (early stopping):** `74` cycles (`2022H2`)
 - **Calibration (wide Platt + GEFS meta-blender + CSI thresholds):** `35` cycles
-- **Held-Out Test (2023 ONLY — never touched during training or calibration):** **`335` continuous year-round cycles** (plus the `64`-cycle extreme-event subset including Cyclones **Mocha**, **Biparjoy**, **Michaung**, and **Peak Monsoon July 2023**)
+- **Held-Out Test (2023 ONLY — never used for gradients or calibration):** **`335` accepted historical `12Z` evaluation cycles spanning 2023** (plus the `64`-cycle focused extreme-weather subset covering windows around Cyclones **Mocha**, **Biparjoy**, **Michaung**, and **Peak Monsoon July 2023**)
 - **Rejected honestly:** **`19`** cycles failed due to NOAA S3/GRIB errors or real precipitation-reset corruption — **zero silent zero-fills!**
 
 ### Held-Out 2023 Continuous Year-Round Benchmark (`335` cycles, Fixed Train-Ref BSS)
@@ -107,9 +112,9 @@ Trained **from scratch on the full multi-year real NOAA GFSv16 + GEFS + ARCO-ERA
 | **`ws850`** (> 5 m/s) | **`0.3760`** | `0.3760` *(BustNet-only)* | *(no GEFS row)* | `0.8376` | **`+0.1614`** | `0.0232` |
 | **`z500`** (> 60 gpm) | `0.0895` | **`0.2269`** | `0.2165` | `0.8521` | `-0.0318` / **`+0.0647`** | **`0.0028`** |
 
-*64-event 2023 subset (direct vs V3): `t2m` `0.5305 → 0.5713` (Hyb `0.5717`) · `tp` `0.4989 → 0.5319` (Hyb `0.5350`) · `ws850` `0.3920 → 0.3967` · `z500` `0.0976 → 0.1514` (**Hyb `0.3262`**, beats GEFS `0.3052`!). Pooled ECE (diagnostic only): **`0.0103`** (`0` Platt bound hits).*
+*64-cycle focused extreme-weather subset (direct vs V3): `t2m` `0.5305 → 0.5713` (Hyb `0.5717`) · `tp` `0.4989 → 0.5319` (Hyb `0.5350`) · `ws850` `0.3920 → 0.3967` · `z500` `0.0976 → 0.1514` (**Hyb `0.3262`**, beats GEFS `0.3052`!). Pooled ECE (diagnostic only): **`0.0103`** (`0` Platt bound hits).*
 
-> **Honest Takeaway & Controlled Ablation (`A` vs `B`):** We also ran **Ablation B** (`930` cycles, `alpha_cap=0.992`, `z500_w=0.45`, archived in `remediation/v3_1_ablation_b/`), which flipped standalone continuous `z500` BSS positive (`+0.0197`, Hybrid `0.2409 / +0.0871`, 3× GEFS) — **but** a noisy `z500` spike on 74 val cycles froze Epoch 18 early, lowering `t2m`/`tp`/`ws850`. We promoted **Ablation A** (`Best Fit`, Ep 24) because it wins **3 of 4 variables**, **Macro year-round PR-AUC (`0.4224` vs `0.4115` Hybrid)**, **all 4 2023 cyclone/monsoon case studies**, and `t2m`/`tp`/`ws850` MAE/RMSE.
+> **Honest Methodology — V3.1 Training Recipe Comparison (`A` vs `B`):** We also ran **Recipe B** (`930` ready cycles: `485/74/35/336`, `alpha_cap=0.992`, `z500_w=0.45`, archived in `remediation/v3_1_ablation_b/`), which flipped standalone continuous `z500` BSS positive (`+0.0197`, Hybrid `0.2409 / +0.0871`, 3× GEFS) — **but** a noisy `z500` spike on 74 val cycles froze Epoch 18 early, lowering `t2m`/`tp`/`ws850`. Note: because multiple parameters and accepted cycle counts differed (`478` vs `485` train) **and** final selection between A and B compared 2023 evaluation metrics, treat this as a **training-recipe comparison**, not a strictly isolated single-variable ablation or untouched test of candidate selection. We promoted **Recipe A** (`Best Fit`, Ep 24) because it wins **3 of 4 variables** (`t2m`, `tp`, `ws850`), **Macro PR-AUC (`0.4224` vs `0.4115` Hybrid)**, **all 4 2023 case-study windows**, and `t2m`/`tp`/`ws850` MAE/RMSE.
 
 <details>
 <summary><b>📈 Click to expand: Error Magnitude, Case Studies, Operational Alerts & ONNX Speed (V3.1 Ablation A)</b></summary>

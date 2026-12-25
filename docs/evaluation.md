@@ -11,7 +11,7 @@ This document summarizes the verified evaluation outputs stored in:
 - ERA5 is a global reanalysis reference, **not** point-station rain-gauge ground truth.
 - The `335` continuous 2023 test cycles are **not** `335 × 10 × 128 × 128 × 4` independent samples; uncertainty below uses **cycle-level block bootstrap** (`1,400`-bin exact sufficient-stat histogram bootstrap).
 
-## 1. Continuous Year-Round 2023 Test (`335` Cycles, Ablation A — Promoted)
+## 1. 335 Accepted Historical `12Z` Evaluation Cycles Spanning 2023 (Recipe A — Promoted)
 | Variable | Cal. PR-AUC | Cal. 95% CI | Hybrid (BustNet + GEFS) PR-AUC | Hybrid 95% CI | GEFS Spread PR-AUC | Cal. BSS (95% CI) | Hybrid BSS (95% CI) | Per-Var ECE |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **`t2m`** (> 3 K) | `0.5845` | `[0.5762, 0.5922]` | **`0.5848`** | `[0.5775, 0.5923]` | `0.3953` | `+0.2676` (`[0.2625, 0.2726]`) | **`+0.2683`** (`[0.2631, 0.2740]`) | `0.0260` |
@@ -19,9 +19,10 @@ This document summarizes the verified evaluation outputs stored in:
 | **`ws850`** (> 5 m/s) | **`0.3760`** | `[0.3630, 0.3899]` | `0.3760` *(BustNet-only)* | `[0.3598, 0.3887]` | *(no GEFS row)* | **`+0.1614`** (`[0.1550, 0.1682]`) | `+0.1614` (`[0.1544, 0.1668]`) | `0.0232` |
 | **`z500`** (> 60 gpm) | `0.0895` | `[0.0709, 0.1126]` | **`0.2269`** | `[0.1614, 0.3091]` | `0.2165` | `-0.0318` (`[-0.0681, 0.0007]`) | **`+0.0647`** (`[-0.0570, 0.1606]`) | **`0.0028`** |
 
-*Notice the wide `z500` bootstrap CIs (`[-0.057, +0.161]` BSS on Hybrid): `z500` busts are rare (`0.94%`), so point differences between `0.2269` Hybrid and `0.2165` GEFS spread should **not** be overstated as statistically guaranteed superiority.*
+*Note on uncertainty & scope: `block_bootstrap_95ci` uses `200` cycle-level resamples (preliminary tail stability for rare `0.94%` `z500` busts; event-clustered `2,000+` resamples are planned). The wide `z500` bootstrap CIs (`[-0.057, +0.161]` BSS on Hybrid) mean point differences between `0.2269` Hybrid and `0.2165` GEFS spread should **not** be overstated as statistically guaranteed superiority.*
 
-## 2. Controlled Ablation A vs Ablation B vs V3 (`64`-Event Focused 2023 Subset)
+## 2. V3.1 Training Recipe Comparison (`A` vs `B` vs `V3`, `64`-Cycle Focused Extreme-Weather Subset)
+*Terminology note: these `64` adjacent cycles come from five seasonal/extreme-weather date windows (three cyclones, peak monsoon, winter WD) — **not** `64` independent storms. Because Recipes A and B changed multiple parameters (`alpha_cap`, `z500_w`, effective per-variable weights) **and** accepted cycle membership (`478` vs `485` train; `335` vs `336` test), and candidate selection compared 2023 results, this is a **training-recipe comparison** (with 2023 development-selection disclosure), not a single-variable isolated ablation.*
 | Variable | V3 Cal | V3.1-A Cal / Hyb | V3.1-B Cal / Hyb | GEFS Spread |
 |---|---:|---:|---:|---:|
 | `t2m` | `0.5305` | **`0.5713` / `0.5717`** | `0.5444` / `0.5450` | `0.3981` |
@@ -41,7 +42,7 @@ This document summarizes the verified evaluation outputs stored in:
 | `z500` (`60.0 gpm`) | `8.6741 gpm` | `13.8092 gpm` | `-6.2360 gpm` |
 | `ws850` (`5.0 m/s`) | `2.1222 m/s` | `2.7012 m/s` | `+1.5321 m/s` |
 
-*Open evaluation gap: Pearson/Spearman correlation, separate bust-only vs non-bust MAE, and train-mean/lead-time MAE baseline comparisons are not yet computed in `eval_2023_report.json`.*
+*Open evaluation gap: Pearson/Spearman correlation, separate bust-only vs non-bust MAE, and train-mean/lead-time MAE baseline comparisons are not yet computed in `eval_2023_report.json`. Also note: `compute_operational_metrics()` warning lead-time is cycle-level and does not yet enforce spatial overlap between flagged and observed bust cells; `GEFS` logistic sampling uses `[::16]` stride rather than stratified sampling.*
 
 ## 4. Operational Alert Thresholds (Cal-Split Max CSI, Ablation A)
 | Variable | Threshold | Precision | POD / Recall | FAR (`1 - Prec`) | CSI | High-Conf `@0.70` Prec / POD |

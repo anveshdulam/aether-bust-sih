@@ -87,7 +87,7 @@ jobs:
             fi
             sleep 3
           done
-          python3 -c "import json; d=json.load(open('/tmp/health.json')); assert d.get('status') in ('ok','healthy','degraded') or 'model_lifecycle' in d or 'lifecycle' in d, d; print('HEALTH_OK:', d)"
+          python3 -c "import json; d=json.load(open('/tmp/health.json')); assert d.get('status') == 'ok' and d.get('mongo') == 'up' and d.get('model_lifecycle') == 'BASELINE_MODE' and d.get('model_loaded') is False, d; print('BASELINE_HEALTH_OK:', d)"
           curl -fsS -o /dev/null -w "FRONTEND_HTTP=%{http_code}\n" http://127.0.0.1:5173
       - name: Tear down Docker stack
         if: always()
