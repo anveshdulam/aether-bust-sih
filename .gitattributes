@@ -1,0 +1,5 @@
+# Preserve canonical LF bytes for SHA-256-verified release JSON artifacts
+backend/app/ml/weights/*.json text eol=lf
+remediation/v3_1_ablation_a/*.json text eol=lf
+remediation/v3_1_ablation_b/*.json text eol=lf
+remediation/model_release/SHA256SUMS text eol=lf
