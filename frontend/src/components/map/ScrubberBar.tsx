@@ -11,20 +11,21 @@ export const ScrubberBar: React.FC = () => {
     if (!runId) return;
     let mounted = true;
 
-    Promise.all(
-      Array.from({ length: 10 }, (_, i) => i + 1).map((day) =>
-        fetch(`/api/v1/bust-detections?run_id=${runId}&lead_time=${day}`)
-          .then((res) => res.json())
-          .then((data) => ({
-            day,
-            hasRisk: data.items?.some((d: any) => d.peak_probability >= 0.8),
-          }))
-          .catch(() => ({ day, hasRisk: false }))
-      )
-    ).then((results) => {
-      if (!mounted) return;
-      setRiskyDays(results.filter((r) => r.hasRisk).map((r) => r.day));
-    });
+    fetch(`/api/v1/bust-detections?run_id=${encodeURIComponent(runId)}&limit=500`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!mounted) return;
+        const days = new Set<number>();
+        for (const d of data.items ?? []) {
+          if (d.peak_probability >= 0.8 && typeof d.lead_time === 'number') {
+            days.add(d.lead_time);
+          }
+        }
+        setRiskyDays(Array.from(days));
+      })
+      .catch(() => {
+        if (mounted) setRiskyDays([]);
+      });
 
     return () => {
       mounted = false;

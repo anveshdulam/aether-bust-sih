@@ -151,6 +151,8 @@ class RunService:
         self._detections = _LruCache(CACHE_MAXSIZE)
         self._attributions = _LruCache(CACHE_MAXSIZE * 4)
         self._infer_lock = Lock()
+        self._det_lock = Lock()
+        self._persisted_det_keys: set[tuple] = set()
 
     # -- model lifecycle ---------------------------------------------------
 
@@ -383,27 +385,33 @@ class RunService:
         Sorted by peak probability desc.
 
         Connected-component extraction over all 40 (variable, lead) slices costs
-        seconds, so the result is cached alongside the inference outputs.
+        seconds, so it is serialized behind `_det_lock` and cached alongside inference.
         """
-        cached = self._detections.get(run_id)
+        key = self._cache_key(run_id)
+        cached = self._detections.get(key)
         if cached is not None:
             return cached
 
-        result = self.get_result(run_id)
-        from app.ml.masking import extract_blobs
+        with self._det_lock:
+            cached = self._detections.get(key)
+            if cached is not None:
+                return cached
 
-        docs = []
-        for v, variable in enumerate(VAR_CODES):
-            for lead_time in range(1, T + 1):
-                p = result.bust[lead_time - 1, v]
-                conf = result.confidence[lead_time - 1]
-                for idx, blob in enumerate(extract_blobs(p)):
-                    docs.append(
-                        self._detection_doc(run_id, variable, lead_time, idx, blob, p, conf)
-                    )
-        docs.sort(key=lambda d: d["peak_probability"], reverse=True)
-        self._detections.put(run_id, docs)
-        return docs
+            result = self.get_result(run_id)
+            from app.ml.masking import extract_blobs
+
+            docs = []
+            for v, variable in enumerate(VAR_CODES):
+                for lead_time in range(1, T + 1):
+                    p = result.bust[lead_time - 1, v]
+                    conf = result.confidence[lead_time - 1]
+                    for idx, blob in enumerate(extract_blobs(p)):
+                        docs.append(
+                            self._detection_doc(run_id, variable, lead_time, idx, blob, p, conf)
+                        )
+            docs.sort(key=lambda d: d["peak_probability"], reverse=True)
+            self._detections.put(key, docs)
+            return docs
 
     def _detection_doc(self, run_id, variable, lead_time, idx, blob, p, conf) -> dict:
         rows, cols = bbox_to_slices(blob.bbox)
@@ -581,8 +589,11 @@ class RunService:
         return doc
 
     async def persist_detections(self, run_id: str, limit: int = 200) -> int:
-        """Upsert this run's detections (DB_SCHEMA 2). Returns the count written."""
+        """Upsert this run's detections (DB_SCHEMA 2) once per immutable input/model key."""
         if self.db is None:
+            return 0
+        key = self._cache_key(run_id)
+        if key in self._persisted_det_keys:
             return 0
         docs = self.detections(run_id)[:limit]
         written = 0
@@ -595,6 +606,7 @@ class RunService:
                 upsert=True,
             )
             written += 1
+        self._persisted_det_keys.add(key)
         return written
 
     async def log_telemetry(

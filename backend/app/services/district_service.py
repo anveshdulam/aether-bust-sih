@@ -5,9 +5,8 @@ from __future__ import annotations
 from functools import lru_cache
 
 import numpy as np
-from shapely.geometry import Point, box
 
-from app.constants import H, W, lat_vector, lon_vector
+from app.constants import lat_vector, lon_vector
 from app.ml.reliability import classify_fri
 
 # Curated high-impact Indian cyclone, monsoon flood, Himalayan cloudburst & heatwave hubs.
@@ -50,21 +49,15 @@ INDIA_DISTRICTS: tuple[dict, ...] = (
 
 @lru_cache(maxsize=1)
 def _district_masks() -> list[tuple[dict, np.ndarray]]:
-    """Precompute boolean [H, W] south-up shapely polygon masks for all registered districts."""
+    """Precompute boolean [H, W] south-up circular masks for all registered districts."""
     lats = lat_vector()
     lons = lon_vector()
     lon_grid, lat_grid = np.meshgrid(lons, lats)
-    points = [Point(float(lon_grid[i, j]), float(lat_grid[i, j])) for i in range(H) for j in range(W)]
 
     compiled = []
     for d in INDIA_DISTRICTS:
-        poly = Point(d["lon"], d["lat"]).buffer(d["r"])
-        minx, miny, maxx, maxy = poly.bounds
-        bbox_poly = box(minx, miny, maxx, maxy)
-        mask = np.zeros((H, W), dtype=bool)
-        for idx_p, pt in enumerate(points):
-            if bbox_poly.contains(pt) and poly.contains(pt):
-                mask[idx_p // W, idx_p % W] = True
+        dist2 = (lon_grid - d["lon"]) ** 2 + (lat_grid - d["lat"]) ** 2
+        mask = dist2 <= (d["r"] ** 2)
         if not mask.any():
             i = int(np.argmin(np.abs(lats - d["lat"])))
             j = int(np.argmin(np.abs(lons - d["lon"])))
